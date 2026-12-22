@@ -22,7 +22,7 @@ const int NAME_LENGTH = 256;        // longest device name
 // The kernel files are joined in this order. physics.cl must be first and
 // gradients.cl must be before coordinates.cl, because the later files use
 // functions from the earlier ones.
-const int KERNEL_FILE_COUNT = 7;
+const int KERNEL_FILE_COUNT = 8;
 const string KERNEL_FILES[KERNEL_FILE_COUNT] = {
     "kernels/physics.cl",
     "kernels/residuals.cl",
@@ -30,7 +30,8 @@ const string KERNEL_FILES[KERNEL_FILE_COUNT] = {
     "kernels/vectors.cl",
     "kernels/reductions.cl",
     "kernels/coordinates.cl",
-    "kernels/boundaries.cl"
+    "kernels/boundaries.cl",
+    "kernels/pressure.cl"
 };
 
 //****************************************************************************
@@ -56,6 +57,13 @@ Gpu::Gpu(){
     multiplyKernel = nullptr;
     coordinateKernel = nullptr;
     boundaryKernel = nullptr;
+    predictKernel = nullptr;
+    pressureGradientKernel = nullptr;
+    matrixKernel = nullptr;
+    addKernel = nullptr;
+    pressureDirectionKernel = nullptr;
+    inletKernel = nullptr;
+    correctKernel = nullptr;
 
     cells = nullptr;
     u = nullptr;
@@ -67,6 +75,9 @@ Gpu::Gpu(){
     trialV = nullptr;
     trialP = nullptr;
     lossValues = nullptr;
+    pressureGradient = nullptr;
+    pressureDirection = nullptr;
+    matrixProduct = nullptr;
     gradient = nullptr;
     oldGradient = nullptr;
     direction = nullptr;
@@ -80,6 +91,7 @@ Gpu::Gpu(){
     valueCount = 0;
     fluidCells = 0;
     currentSpeed = 0.0;
+    pressureScale = 0.0;
 }// end constructor
 
 //****************************************************************************
@@ -102,6 +114,13 @@ Gpu::~Gpu(){
     releaseKernel(multiplyKernel);
     releaseKernel(coordinateKernel);
     releaseKernel(boundaryKernel);
+    releaseKernel(predictKernel);
+    releaseKernel(pressureGradientKernel);
+    releaseKernel(matrixKernel);
+    releaseKernel(addKernel);
+    releaseKernel(pressureDirectionKernel);
+    releaseKernel(inletKernel);
+    releaseKernel(correctKernel);
 
     if(program != nullptr){
         clReleaseProgram(program);
@@ -394,6 +413,14 @@ void Gpu::makeKernels(){
     multiplyKernel = makeKernel("multiplyBlocks");
     coordinateKernel = makeKernel("sweepCoordinates");
     boundaryKernel = makeKernel("updateBoundaries");
+
+    predictKernel = makeKernel("predictVelocity");
+    pressureGradientKernel = makeKernel("findPressureGradient");
+    matrixKernel = makeKernel("multiplyMatrix");
+    addKernel = makeKernel("addScaled");
+    pressureDirectionKernel = makeKernel("makeDirection");
+    inletKernel = makeKernel("setInletPressure");
+    correctKernel = makeKernel("correctVelocity");
 }// end makeKernels
 
 //****************************************************************************
@@ -423,8 +450,6 @@ void Gpu::releaseKernel(cl_kernel &kernel){
 // Post: The starting flow is on the GPU and the kernel arguments are set.
 //****************************************************************************
 void Gpu::loadFlow(const Flow &flow, const Settings &settings){
-    double pressureScale = 0.0;
-
     nx = flow.getNx();
     ny = flow.getNy();
     count = flow.getCount();
@@ -442,13 +467,16 @@ void Gpu::loadFlow(const Flow &flow, const Settings &settings){
     uploadFlow(flow);
     clearBuffer(oldDirection, valueCount);
     clearBuffer(oldGradient, valueCount);
+    clearBuffer(pressureDirection, count);
 
     setLossArgs(settings);
-    setGradientArgs(settings, pressureScale);
+    setGradientArgs(settings);
     setDirectionArgs();
-    setTrialArgs(settings, pressureScale);
-    setCoordinateArgs(settings, pressureScale);
+    setTrialArgs(settings);
+    setCoordinateArgs(settings);
     setBoundaryArgs(settings.isAirfoil);
+    setVelocityArgs(settings);
+    setPressureArgs(settings);
 }// end loadFlow
 
 //****************************************************************************
@@ -493,6 +521,9 @@ void Gpu::makeBuffers(){
     trialV = makeBuffer(cellBytes);
     trialP = makeBuffer(cellBytes);
     lossValues = makeBuffer(cellBytes);
+    pressureGradient = makeBuffer(cellBytes);
+    pressureDirection = makeBuffer(cellBytes);
+    matrixProduct = makeBuffer(cellBytes);
 
     gradient = makeBuffer(valueBytes);
     oldGradient = makeBuffer(valueBytes);
@@ -539,6 +570,9 @@ void Gpu::releaseBuffers(){
     releaseBuffer(trialV);
     releaseBuffer(trialP);
     releaseBuffer(lossValues);
+    releaseBuffer(pressureGradient);
+    releaseBuffer(pressureDirection);
+    releaseBuffer(matrixProduct);
     releaseBuffer(gradient);
     releaseBuffer(oldGradient);
     releaseBuffer(direction);
@@ -700,7 +734,7 @@ void Gpu::setDoubleArg(cl_kernel kernel, int number, double value){
 }// end setDoubleArg
 
 //****************************************************************************
-// Purpose: Set the 8 arguments that describe the grid and the fluid. Three
+// Purpose: Set the 8 arguments that describe the grid and the fluid. Several
 //          kernels have them in the same order.
 //
 // Parameters: kernel   - the kernel
@@ -743,14 +777,13 @@ void Gpu::setLossArgs(const Settings &settings){
 //****************************************************************************
 // Purpose: Set the arguments of findGradient in gradients.cl.
 //
-// Parameters: settings      - the simulation
-//             pressureScale - normal size of a pressure
+// Parameters: settings - the simulation
 //
-// Pre:  makeBuffers was called.
+// Pre:  makeBuffers was called, and pressureScale is set.
 //
 // Post: Arguments 0 to 15 are set.
 //****************************************************************************
-void Gpu::setGradientArgs(const Settings &settings, double pressureScale){
+void Gpu::setGradientArgs(const Settings &settings){
     setBufferArg(gradientKernel, 0, u);
     setBufferArg(gradientKernel, 1, v);
     setBufferArg(gradientKernel, 2, p);
@@ -781,14 +814,13 @@ void Gpu::setDirectionArgs(){
 //****************************************************************************
 // Purpose: Set the arguments of makeTrial in vectors.cl.
 //
-// Parameters: settings      - the simulation
-//             pressureScale - normal size of a pressure
+// Parameters: settings - the simulation
 //
 // Pre:  makeBuffers was called.
 //
 // Post: Arguments 0 to 10 are set. makeTrial sets 11 (step).
 //****************************************************************************
-void Gpu::setTrialArgs(const Settings &settings, double pressureScale){
+void Gpu::setTrialArgs(const Settings &settings){
     setBufferArg(trialKernel, 0, u);
     setBufferArg(trialKernel, 1, v);
     setBufferArg(trialKernel, 2, p);
@@ -805,15 +837,14 @@ void Gpu::setTrialArgs(const Settings &settings, double pressureScale){
 //****************************************************************************
 // Purpose: Set the arguments of sweepCoordinates in coordinates.cl.
 //
-// Parameters: settings      - the simulation
-//             pressureScale - normal size of a pressure
+// Parameters: settings - the simulation
 //
 // Pre:  makeBuffers was called.
 //
 // Post: Every argument is set except 15 (learningRate) and 16 (color), which
 //       sweepCoordinates sets.
 //****************************************************************************
-void Gpu::setCoordinateArgs(const Settings &settings, double pressureScale){
+void Gpu::setCoordinateArgs(const Settings &settings){
     setBufferArg(coordinateKernel, 0, u);
     setBufferArg(coordinateKernel, 1, v);
     setBufferArg(coordinateKernel, 2, p);
@@ -849,6 +880,77 @@ void Gpu::setBoundaryArgs(bool isAirfoil){
     setIntArg(boundaryKernel, 5, ny);
     setIntArg(boundaryKernel, 7, external);
 }// end setBoundaryArgs
+
+//****************************************************************************
+// Purpose: Set the arguments of predictVelocity and correctVelocity in
+//          pressure.cl. The trial buffers hold the predicted velocity.
+//
+// Parameters: settings - the simulation
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Every argument of the two kernels is set.
+//****************************************************************************
+void Gpu::setVelocityArgs(const Settings &settings){
+    setBufferArg(predictKernel, 0, u);
+    setBufferArg(predictKernel, 1, v);
+    setBufferArg(predictKernel, 2, p);
+    setBufferArg(predictKernel, 3, oldU);
+    setBufferArg(predictKernel, 4, oldV);
+    setBufferArg(predictKernel, 5, cells);
+    setBufferArg(predictKernel, 6, trialU);
+    setBufferArg(predictKernel, 7, trialV);
+    setFlowArgs(predictKernel, 8, settings);
+
+    setBufferArg(correctKernel, 0, trialU);
+    setBufferArg(correctKernel, 1, trialV);
+    setBufferArg(correctKernel, 2, p);
+    setBufferArg(correctKernel, 3, oldU);
+    setBufferArg(correctKernel, 4, oldV);
+    setBufferArg(correctKernel, 5, cells);
+    setBufferArg(correctKernel, 6, u);
+    setBufferArg(correctKernel, 7, v);
+    setFlowArgs(correctKernel, 8, settings);
+}// end setVelocityArgs
+
+//****************************************************************************
+// Purpose: Set the arguments of the other kernels in pressure.cl.
+//
+// Parameters: settings - the simulation
+//
+// Pre:  makeBuffers was called.
+//
+// Post: The arguments are set, except the ones that change in every
+//       iteration. solvePressure and addScaled set those.
+//****************************************************************************
+void Gpu::setPressureArgs(const Settings &settings){
+    setBufferArg(pressureGradientKernel, 0, trialU);
+    setBufferArg(pressureGradientKernel, 1, trialV);
+    setBufferArg(pressureGradientKernel, 2, p);
+    setBufferArg(pressureGradientKernel, 3, oldU);
+    setBufferArg(pressureGradientKernel, 4, oldV);
+    setBufferArg(pressureGradientKernel, 5, cells);
+    setBufferArg(pressureGradientKernel, 6, pressureGradient);
+    setFlowArgs(pressureGradientKernel, 7, settings);
+
+    setBufferArg(matrixKernel, 0, pressureDirection);
+    setBufferArg(matrixKernel, 1, cells);
+    setBufferArg(matrixKernel, 2, matrixProduct);
+    setIntArg(matrixKernel, 3, nx);
+    setIntArg(matrixKernel, 4, ny);
+
+    // This is makeDirection from vectors.cl. The new direction replaces the
+    // old one in the same buffer.
+    setBufferArg(pressureDirectionKernel, 0, pressureGradient);
+    setBufferArg(pressureDirectionKernel, 1, pressureDirection);
+    setBufferArg(pressureDirectionKernel, 2, pressureDirection);
+    setIntArg(pressureDirectionKernel, 3, count);
+
+    setBufferArg(inletKernel, 0, p);
+    setBufferArg(inletKernel, 1, cells);
+    setIntArg(inletKernel, 2, nx);
+    setIntArg(inletKernel, 3, ny);
+}// end setPressureArgs
 
 //****************************************************************************
 // Purpose: Run a kernel.

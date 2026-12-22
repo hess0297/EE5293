@@ -8,9 +8,10 @@
 //          OpenCL setup, the kernels (functions that run on the GPU) and the
 //          buffers (arrays in GPU memory).
 //
-//          The methods are in two files:
-//              gpuSetup.cpp - starts the GPU and moves data
-//              gpuMath.cpp  - does the math for the optimizer
+//          The methods are in three files:
+//              gpuSetup.cpp    - starts the GPU and moves data
+//              gpuMath.cpp     - does the math for the optimizer
+//              gpuPressure.cpp - makes the starting guess of a time step
 //****************************************************************************
 #ifndef GPU_H
 #define GPU_H
@@ -61,6 +62,9 @@ class Gpu{
         void saveGradient();
         void sweepCoordinates(double step);
 
+        // Methods in gpuPressure.cpp
+        void makeStartingGuess(double tolerance);
+
     private:
         // OpenCL objects
         cl_device_id device;
@@ -78,6 +82,15 @@ class Gpu{
         cl_kernel coordinateKernel;
         cl_kernel boundaryKernel;
 
+        // Kernels for the starting guess
+        cl_kernel predictKernel;
+        cl_kernel pressureGradientKernel;
+        cl_kernel matrixKernel;
+        cl_kernel addKernel;
+        cl_kernel pressureDirectionKernel;
+        cl_kernel inletKernel;
+        cl_kernel correctKernel;
+
         // Buffers with one value for each cell
         cl_mem cells;               // cell types
         cl_mem u;                   // current flow
@@ -89,6 +102,9 @@ class Gpu{
         cl_mem trialV;
         cl_mem trialP;
         cl_mem lossValues;
+        cl_mem pressureGradient;    // for the starting guess
+        cl_mem pressureDirection;
+        cl_mem matrixProduct;       // the matrix A * pressureDirection
 
         // Buffers with three values for each cell
         cl_mem gradient;
@@ -106,6 +122,7 @@ class Gpu{
         int valueCount;             // 3 * count
         int fluidCells;
         double currentSpeed;        // inlet speed now, m/s
+        double pressureScale;       // normal size of a pressure, Pa
 
         // Helpers in gpuSetup.cpp
         void check(cl_int error, const string &task);
@@ -136,19 +153,24 @@ class Gpu{
         void setFlowArgs(cl_kernel kernel, int number,
                          const Settings &settings);
         void setLossArgs(const Settings &settings);
-        void setGradientArgs(const Settings &settings, double pressureScale);
+        void setGradientArgs(const Settings &settings);
         void setDirectionArgs();
-        void setTrialArgs(const Settings &settings, double pressureScale);
-        void setCoordinateArgs(const Settings &settings,
-                               double pressureScale);
+        void setTrialArgs(const Settings &settings);
+        void setCoordinateArgs(const Settings &settings);
         void setBoundaryArgs(bool isAirfoil);
+        void setVelocityArgs(const Settings &settings);
+        void setPressureArgs(const Settings &settings);
         void runKernel(cl_kernel kernel, int copies);
 
         // Helpers in gpuMath.cpp
         int countBlocks(int size) const;
         double addUp(cl_mem numbers, int size);
-        double findDotProduct(cl_mem a, cl_mem b);
+        double findDotProduct(cl_mem a, cl_mem b, int size);
         double findFlowLoss(cl_mem flowU, cl_mem flowV, cl_mem flowP);
+
+        // Helpers in gpuPressure.cpp
+        void solvePressure(double tolerance);
+        void addScaled(cl_mem target, cl_mem source, double amount);
 };// end Gpu
 
 #endif

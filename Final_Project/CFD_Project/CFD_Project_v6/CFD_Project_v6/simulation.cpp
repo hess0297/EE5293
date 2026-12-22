@@ -135,9 +135,11 @@ void solveTimeSteps(Gpu &gpu, const Settings &settings, const RunInfo &run,
         time = k * settings.dt;
         speed = findInletSpeed(settings, time);
 
-        // Save the old flow, set the new inlet speed, then solve.
+        // Save the old flow, set the new inlet speed, make a starting guess
+        // that conserves mass, then solve.
         gpu.beginTimeStep();
         gpu.setBoundarySpeed(speed);
+        gpu.makeStartingGuess(settings.tolerance);
         history[k] = optimize(gpu, settings, method, residuals);
         gpu.finishTimeStep();
         gpu.downloadFlow(flow);

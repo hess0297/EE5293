@@ -17,9 +17,10 @@ gpuSetup.cpp     Gpu functions: find the GPU, compile kernels, copy data,
                  set kernel arguments.
 gpuMath.cpp      Gpu functions the optimizer calls: loss, gradient,
                  search direction, trial flow, sums, coordinate sweep.
+gpuPressure.cpp  Gpu functions that make the starting guess of a time step.
 optimizer.h/.cpp Coordinate descent, gradient descent, conjugate gradient.
 output.h/.cpp    Saves the CSV files.
-kernels/*.cl     The seven OpenCL kernel files (run on the GPU).
+kernels/*.cl     The eight OpenCL kernel files (run on the GPU).
 plot_results.py  Makes plots from the CSV files.
 
 HOW IT WORKS
@@ -27,6 +28,16 @@ Each time step is an optimization problem: change u, v and p until the
 Navier-Stokes residuals (the "loss") are as small as possible.
 The flow stays on the GPU the whole time. The CPU only receives single
 numbers (a loss or a dot product) and decides which step to take.
+
+Each time step has two parts:
+1. Starting guess (gpuPressure.cpp, kernels/pressure.cl). Predict the
+   velocity, then find the pressure that makes the flow into every cell equal
+   to the flow out. This is a quadratic problem, solved with the linear
+   conjugate gradient method. It is the same for all three optimizers.
+2. Main problem (optimizer.cpp). Lower the nonlinear Navier-Stokes loss with
+   coordinate descent, gradient descent or nonlinear conjugate gradient.
+initial_rms in history_*.csv is the RMS after part 1, and final_rms is the
+RMS after part 2.
 
 CASES
 Two geometries:
@@ -79,10 +90,6 @@ The speed and convergence files are saved every time step, so progress
 is kept if a long run is stopped. They can not be used to restart a run.
 
 PHYSICAL LIMITATIONS - PLEASE READ
-- KNOWN PROBLEM: in the water pipe, most of the extra inlet flow never
-  reaches the outlets, even when the RMS is small. Compare inlet_flow and
-  outlet_flow in speed_*.csv. Until this is fixed, the water step and ramp
-  plots do not show a real response.
 - Incompressible 2D Navier-Stokes residual minimization, no turbulence model.
 - This is a teaching example, not a validated aircraft analysis.
 - Airfoil Reynolds number may be high enough for turbulence; this solver does
@@ -169,3 +176,13 @@ CHANGES AFTER VERSION 6 (course style, step and ramp)
 - Each optimization method has its own iteration limit.
 - summary.csv has an input column. speed_*.csv has inlet_flow and
   outlet_flow columns.
+
+MISSING WATER FIX
+Before, about 80% of the new inlet flow never reached the outlets.
+- The loss now adds the flow through the four sides of each cell
+  (findSideSpeed in kernels/physics.cl). Two cells share the same speed for
+  the side between them, so water that disappears always raises the loss.
+  Before, the Rhie-Chow term next to the inlet could hide it.
+- Every time step starts from a flow that conserves mass. The optimizers
+  alone need far too many iterations to push the new flow through the pipe.
+- RMS values can not be compared with older results.

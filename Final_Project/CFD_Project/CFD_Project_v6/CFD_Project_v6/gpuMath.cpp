@@ -68,19 +68,20 @@ double Gpu::addUp(cl_mem numbers, int size){
 //****************************************************************************
 // Purpose: Calculate the dot product of two buffers.
 //
-// Parameters: a, b - buffers with three values for each cell
+// Parameters: a, b - the buffers
+//             size - number of values to use from each buffer
 //
-// Pre:  None
+// Pre:  size > 0
 //
 // Post: Returns the dot product.
 //****************************************************************************
-double Gpu::findDotProduct(cl_mem a, cl_mem b){
-    int blocks = countBlocks(valueCount);
+double Gpu::findDotProduct(cl_mem a, cl_mem b, int size){
+    int blocks = countBlocks(size);
 
     setBufferArg(multiplyKernel, 0, a);
     setBufferArg(multiplyKernel, 1, b);
     setBufferArg(multiplyKernel, 2, sumsA);
-    setIntArg(multiplyKernel, 3, valueCount);
+    setIntArg(multiplyKernel, 3, size);
     runKernel(multiplyKernel, blocks);
 
     return addUp(sumsA, blocks);
@@ -142,7 +143,7 @@ double Gpu::findTrialLoss(){
 double Gpu::findGradient(){
     runKernel(gradientKernel, valueCount);
 
-    return findDotProduct(gradient, gradient);
+    return findDotProduct(gradient, gradient, valueCount);
 }// end findGradient
 
 //****************************************************************************
@@ -155,7 +156,7 @@ double Gpu::findGradient(){
 // Post: Returns gradient dot direction. Below zero means downhill.
 //****************************************************************************
 double Gpu::findDirectionSlope(){
-    return findDotProduct(gradient, direction);
+    return findDotProduct(gradient, direction, valueCount);
 }// end findDirectionSlope
 
 //****************************************************************************
@@ -168,7 +169,7 @@ double Gpu::findDirectionSlope(){
 // Post: Returns gradient dot old gradient.
 //****************************************************************************
 double Gpu::findGradientOverlap(){
-    return findDotProduct(gradient, oldGradient);
+    return findDotProduct(gradient, oldGradient, valueCount);
 }// end findGradientOverlap
 
 //****************************************************************************

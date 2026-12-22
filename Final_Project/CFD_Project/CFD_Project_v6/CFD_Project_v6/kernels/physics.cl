@@ -259,34 +259,6 @@ double getPressure(struct FlowData flow, struct Change change,
 }// end getPressure
 
 //****************************************************************************
-// Purpose: Find the pressure two cells away from cell (i, j).
-//
-// Parameters: flow   - the grid
-//             change - the change being tried
-//             i, j   - the cell
-//             di, dj - the direction to look, for example 1, 0 for east
-//
-// Pre:  (i, j) is a fluid cell.
-//
-// Post: Returns the pressure two cells away. If the cell in between is not
-//       fluid, returns the pressure next to (i, j) instead.
-//****************************************************************************
-double getFarPressure(struct FlowData flow, struct Change change,
-                      int i, int j, int di, int dj){
-    int mi = i + di;                // the cell in between
-    int mj = j + dj;
-    double value = getPressure(flow, change, i, j, mi, mj);
-
-    if(isInside(flow, mi, mj)){
-        if(flow.cells[getIndex(mi, mj, flow.ny)] == FLUID){
-            value = getPressure(flow, change, mi, mj, mi + di, mj + dj);
-        }
-    }
-
-    return value;
-}// end getFarPressure
-
-//****************************************************************************
 // Purpose: Read a velocity at a cell and at its four neighbors.
 //
 // Parameters: flow   - the grid
@@ -312,54 +284,6 @@ struct Neighbors readVelocity(struct FlowData flow,
 
     return values;
 }// end readVelocity
-
-//****************************************************************************
-// Purpose: Read the pressure at a cell and at its four neighbors.
-//
-// Parameters: flow   - the grid
-//             change - the change being tried
-//             i, j   - the cell
-//
-// Pre:  (i, j) is a fluid cell.
-//
-// Post: Returns the five pressures.
-//****************************************************************************
-struct Neighbors readPressure(struct FlowData flow, struct Change change,
-                              int i, int j){
-    struct Neighbors values;
-
-    values.center = getValue(flow.p, getIndex(i, j, flow.ny), KIND_P, change);
-    values.east = getPressure(flow, change, i, j, i + 1, j);
-    values.west = getPressure(flow, change, i, j, i - 1, j);
-    values.north = getPressure(flow, change, i, j, i, j + 1);
-    values.south = getPressure(flow, change, i, j, i, j - 1);
-
-    return values;
-}// end readPressure
-
-//****************************************************************************
-// Purpose: Read the pressure at a cell and at the four cells two away.
-//
-// Parameters: flow   - the grid
-//             change - the change being tried
-//             i, j   - the cell
-//
-// Pre:  (i, j) is a fluid cell.
-//
-// Post: Returns the five pressures.
-//****************************************************************************
-struct Neighbors readFarPressure(struct FlowData flow, struct Change change,
-                                 int i, int j){
-    struct Neighbors values;
-
-    values.center = getValue(flow.p, getIndex(i, j, flow.ny), KIND_P, change);
-    values.east = getFarPressure(flow, change, i, j, 1, 0);
-    values.west = getFarPressure(flow, change, i, j, -1, 0);
-    values.north = getFarPressure(flow, change, i, j, 0, 1);
-    values.south = getFarPressure(flow, change, i, j, 0, -1);
-
-    return values;
-}// end readFarPressure
 
 //****************************************************************************
 // Purpose: Calculate the x derivative of a value with central differences.
@@ -448,35 +372,151 @@ double findConvection(struct Neighbors values, double u, double v,
 }// end findConvection
 
 //****************************************************************************
-// Purpose: Calculate the Rhie-Chow correction of the continuity residual.
-//
-//          A pressure that alternates + - + - from cell to cell has zero
-//          slope, so without this term it costs nothing and stripes appear.
-//          The two Laplacians are almost equal for a smooth pressure. For
-//          stripes they are very different, so the optimizer removes them.
+// Purpose: Calculate the slope of the pressure in one direction.
 //
 // Parameters: flow   - the grid
 //             change - the change being tried
 //             i, j   - the cell
+//             di, dj - the direction, for example 1, 0 for east
 //
 // Pre:  (i, j) is a fluid cell.
+//
+// Post: Returns the slope. It is positive if the pressure goes up in this
+//       direction.
+//****************************************************************************
+double findPressureSlope(struct FlowData flow, struct Change change,
+                         int i, int j, int di, int dj){
+    double ahead = getPressure(flow, change, i, j, i + di, j + dj);
+    double behind = getPressure(flow, change, i, j, i - di, j - dj);
+
+    return (ahead - behind) / (2.0 * flow.dx);
+}// end findPressureSlope
+
+//****************************************************************************
+// Purpose: Calculate the Rhie-Chow correction of the speed through one side.
+//
+//          A pressure that alternates + - + - from cell to cell has zero
+//          slope, so without this term it costs nothing and stripes appear.
+//          For a smooth pressure the two slopes below are almost equal, so
+//          the correction is close to zero. For stripes it is large.
+//
+// Parameters: flow   - the grid
+//             change - the change being tried
+//             i, j   - the cell
+//             di, dj - the side, for example 1, 0 for east
+//
+// Pre:  (i, j) is a fluid cell. The next cell is fluid or an outlet.
 //
 // Post: Returns the correction, or 0 if RHIE_CHOW is off.
 //****************************************************************************
 double findRhieChow(struct FlowData flow, struct Change change,
-                    int i, int j){
-    struct Neighbors closePressure = readPressure(flow, change, i, j);
-    struct Neighbors farPressure = readFarPressure(flow, change, i, j);
-    double compact = findLaplacian(closePressure, flow.dx);
-    double wide = findLaplacian(farPressure, 2.0 * flow.dx);
+                    int i, int j, int di, int dj){
+    int ni = i + di;                // the next cell
+    int nj = j + dj;
+    double here = getValue(flow.p, getIndex(i, j, flow.ny), KIND_P, change);
+    double next = getPressure(flow, change, i, j, ni, nj);
+    double sideSlope = (next - here) / flow.dx;
+    double cellSlope = findPressureSlope(flow, change, i, j, di, dj);
     double correction = 0.0;
 
+    if(flow.cells[getIndex(ni, nj, flow.ny)] == FLUID){
+        cellSlope = 0.5 * (cellSlope + findPressureSlope(flow, change, ni, nj,
+                                                         di, dj));
+    }
     if(RHIE_CHOW == 1){
-        correction = (flow.dt / flow.density) * (compact - wide);
+        correction = (flow.dt / flow.density) * (sideSlope - cellSlope);
     }
 
     return correction;
 }// end findRhieChow
+
+//****************************************************************************
+// Purpose: Calculate how fast the fluid leaves a cell through one side,
+//          before the Rhie-Chow correction.
+//
+// Parameters: flow   - the grid
+//             change - the change being tried
+//             i, j   - the cell
+//             di, dj - the side, for example 1, 0 for east
+//
+// Pre:  (i, j) is a fluid cell.
+//
+// Post: Returns the speed. It is negative if the fluid enters the cell.
+//****************************************************************************
+double findAverageSpeed(struct FlowData flow, struct Change change,
+                        int i, int j, int di, int dj){
+    __global const double *field = flow.u;
+    int kind = KIND_U;
+    int here = getIndex(i, j, flow.ny);
+    int next = getIndex(i + di, j + dj, flow.ny);
+    double speed = 0.0;             // nothing goes through a wall
+
+    if(dj != 0){
+        field = flow.v;
+        kind = KIND_V;
+    }
+
+    if(flow.cells[next] == FLUID){
+        speed = 0.5 * (getValue(field, here, kind, change)
+                       + getValue(field, next, kind, change));
+    }
+    else if(flow.cells[next] == OUTLET){
+        speed = getValue(field, here, kind, change);
+    }
+    else if(flow.cells[next] != WALL){
+        speed = field[next];        // the exact inlet or far-field speed
+    }
+
+    // di + dj is 1 for east and north, and -1 for west and south.
+    return speed * (di + dj);
+}// end findAverageSpeed
+
+//****************************************************************************
+// Purpose: Calculate how fast the fluid leaves a cell through one side.
+//
+//          Two fluid cells use the same speed for the side between them, so
+//          whatever leaves one cell enters the next. This way, water can not
+//          disappear between an inlet and an outlet without raising the loss.
+//
+// Parameters: flow   - the grid
+//             change - the change being tried
+//             i, j   - the cell
+//             di, dj - the side, for example 1, 0 for east
+//
+// Pre:  (i, j) is a fluid cell.
+//
+// Post: Returns the speed. It is negative if the fluid enters the cell.
+//****************************************************************************
+double findSideSpeed(struct FlowData flow, struct Change change,
+                     int i, int j, int di, int dj){
+    int code = flow.cells[getIndex(i + di, j + dj, flow.ny)];
+    double speed = findAverageSpeed(flow, change, i, j, di, dj);
+
+    if(code == FLUID || code == OUTLET){
+        speed -= findRhieChow(flow, change, i, j, di, dj);
+    }
+
+    return speed;
+}// end findSideSpeed
+
+//****************************************************************************
+// Purpose: Calculate the force on the fluid without the pressure:
+//          convection - viscosity.
+//
+// Parameters: flow   - the grid
+//             values - the velocity at the cell and its neighbors
+//             u      - x velocity of the cell
+//             v      - y velocity of the cell
+//
+// Pre:  None
+//
+// Post: Returns the force. The velocity changes by -dt * force.
+//****************************************************************************
+double findForce(struct FlowData flow, struct Neighbors values,
+                 double u, double v){
+    return findConvection(values, u, v, flow.dx)
+           - flow.viscosity * findLaplacian(values, flow.dx);
+}// end findForce
 
 //****************************************************************************
 // Purpose: Calculate the loss of one cell:
@@ -494,11 +534,10 @@ double findCellLoss(struct FlowData flow, struct Change change,
                     int i, int j){
     struct Neighbors u;
     struct Neighbors v;
-    struct Neighbors p;
     int k = 0;
     double forceX = 0.0;
     double forceY = 0.0;
-    double divergence = 0.0;
+    double netOutflow = 0.0;
     double momentumX = 0.0;
     double momentumY = 0.0;
     double continuity = 0.0;
@@ -510,15 +549,13 @@ double findCellLoss(struct FlowData flow, struct Change change,
         if(flow.cells[k] == FLUID){
             u = readVelocity(flow, flow.u, KIND_U, change, i, j);
             v = readVelocity(flow, flow.v, KIND_V, change, i, j);
-            p = readPressure(flow, change, i, j);
 
-            // convection + pressure slope - viscosity
-            forceX = findConvection(u, u.center, v.center, flow.dx)
-                     + findSlopeX(p, flow.dx) / flow.density
-                     - flow.viscosity * findLaplacian(u, flow.dx);
-            forceY = findConvection(v, u.center, v.center, flow.dx)
-                     + findSlopeY(p, flow.dx) / flow.density
-                     - flow.viscosity * findLaplacian(v, flow.dx);
+            forceX = findForce(flow, u, u.center, v.center)
+                     + findPressureSlope(flow, change, i, j, 1, 0)
+                       / flow.density;
+            forceY = findForce(flow, v, u.center, v.center)
+                     + findPressureSlope(flow, change, i, j, 0, 1)
+                       / flow.density;
 
             // The velocity should change by -dt * force in one time step.
             momentumX = (u.center - flow.oldU[k] + flow.dt * forceX)
@@ -527,10 +564,11 @@ double findCellLoss(struct FlowData flow, struct Change change,
                         / flow.speed;
 
             // The same amount of fluid must enter and leave the cell.
-            divergence = findSlopeX(u, flow.dx) + findSlopeY(v, flow.dx)
-                         - findRhieChow(flow, change, i, j);
-            continuity = sqrt(flow.weight) * flow.dx * divergence
-                         / flow.speed;
+            netOutflow = findSideSpeed(flow, change, i, j, 1, 0)
+                         + findSideSpeed(flow, change, i, j, -1, 0)
+                         + findSideSpeed(flow, change, i, j, 0, 1)
+                         + findSideSpeed(flow, change, i, j, 0, -1);
+            continuity = sqrt(flow.weight) * netOutflow / flow.speed;
 
             loss = 0.5 * (momentumX * momentumX + momentumY * momentumY
                           + continuity * continuity);

@@ -69,6 +69,7 @@
     <ClCompile Include="output.cpp" />
     <ClCompile Include="gpuSetup.cpp" />
     <ClCompile Include="gpuMath.cpp" />
+    <ClCompile Include="gpuPressure.cpp" />
     <ClCompile Include="optimizer.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -88,6 +89,7 @@
     <None Include="kernels\reductions.cl" />
     <None Include="kernels\coordinates.cl" />
     <None Include="kernels\boundaries.cl" />
+    <None Include="kernels\pressure.cl" />
     <None Include="geometry_water_pipe.txt" />
     <None Include="geometry_airfoil.txt" />
     <None Include="plot_results.py" />
