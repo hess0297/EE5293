@@ -244,8 +244,9 @@ void Gpu::saveGradient(){
 }// end saveGradient
 
 //****************************************************************************
-// Purpose: Do one sweep of coordinate descent over every cell, one color at
-//          a time.
+// Purpose: Do one sweep of coordinate descent over every cell. The order is
+//          the same in every sweep: all of group 0, then group 1, and so on.
+//          See coordinates.cl for the groups.
 //
 // Parameters: step - the first step size to try
 //
@@ -254,10 +255,14 @@ void Gpu::saveGradient(){
 // Post: Every value of the current flow was changed once if that helped.
 //****************************************************************************
 void Gpu::sweepCoordinates(double step){
+    int groupCount = GROUP_SPACING * GROUP_SPACING;
+    int groupColumns = (nx + GROUP_SPACING - 1) / GROUP_SPACING;
+    int groupRows = (ny + GROUP_SPACING - 1) / GROUP_SPACING;
+
     setDoubleArg(coordinateKernel, 15, step);
 
-    for(int color = 0; color < COLOR_COUNT; color++){
-        setIntArg(coordinateKernel, 16, color);
-        runKernel(coordinateKernel, count);
+    for(int group = 0; group < groupCount; group++){
+        setIntArg(coordinateKernel, 16, group);
+        runKernel(coordinateKernel, groupColumns * groupRows);
     }
 }// end sweepCoordinates

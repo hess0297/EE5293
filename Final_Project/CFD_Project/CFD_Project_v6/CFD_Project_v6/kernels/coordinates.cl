@@ -6,15 +6,18 @@
 //
 // Purpose: The coordinate descent kernel. It changes one value at a time.
 //
-//          Cells that are close together can not change at the same time.
-//          A pressure changes the loss up to 2 cells away, so cells that
-//          change together must be at least 5 apart. The cells are split
-//          into 5 x 5 = 25 colors, and each run changes one color.
+//          This is cyclic coordinate descent: every sweep goes through all
+//          of the values in the same order. A value changes the loss up to
+//          2 cells away, so cells that are 5 apart do not affect each
+//          other. The order puts these cells next to each other in the list,
+//          as one group. The GPU can then change a whole group at once, and
+//          the answer is the same as changing its cells one at a time.
+//          There are 5 x 5 = 25 groups, and each run changes one group.
 //****************************************************************************
 
-// Cells of the same color are this far apart. This number squared must match
-// COLOR_COUNT in Gpu.h.
-#define COLOR_SPACING 5
+// Cells of the same group are this far apart. This must match GROUP_SPACING in
+// Gpu.h.
+#define GROUP_SPACING 5
 
 // Armijo rule. This must match ARMIJO_SIGMA in optimizer.cpp.
 #define ARMIJO_SIGMA 1e-4
@@ -67,7 +70,7 @@ double findBestChange(struct FlowData flow, int kind, int cell, double scale,
 
 //****************************************************************************
 // Purpose: Change u, then v, then p in one cell. The GPU runs one copy of
-//          this kernel for every cell, but only cells of one color change.
+//          this kernel for every cell in the group.
 //
 // Parameters: u, v, p       - the flow, which is changed
 //             oldU, oldV    - the flow at the last time step
@@ -75,7 +78,7 @@ double findBestChange(struct FlowData flow, int kind, int cell, double scale,
 //             nx to weight  - see FlowData in physics.cl
 //             pressureScale - normal size of a pressure
 //             learningRate  - the first step to try
-//             color         - which color to change, 0 to 24
+//             group         - which group to change, 0 to 24
 //             maxLineSearch - how many steps to try
 //
 // Pre:  None
@@ -92,19 +95,20 @@ __kernel void sweepCoordinates(__global double *u,
                                double density, double viscosity,
                                double speed, double weight,
                                double pressureScale, double learningRate,
-                               int color, int maxLineSearch){
+                               int group, int maxLineSearch){
     struct FlowData flow = makeFlowData(u, v, p, oldU, oldV, cells, nx, ny,
                                         dx, dt, density, viscosity,
                                         speed, weight);
-    int k = get_global_id(0);
-    int i = k / ny;
-    int j = k % ny;
-    int cellColor = (i % COLOR_SPACING)
-                    + COLOR_SPACING * (j % COLOR_SPACING);
+    int copy = get_global_id(0);
+    int groupRows = (ny + GROUP_SPACING - 1) / GROUP_SPACING;
+    int i = group % GROUP_SPACING + GROUP_SPACING * (copy / groupRows);
+    int j = group / GROUP_SPACING + GROUP_SPACING * (copy % groupRows);
+    int k = i * ny + j;
     double scale = 0.0;
     double amount = 0.0;
 
-    if(k < nx * ny && cellColor == color){
+    // The last column or row of a group can be outside the grid.
+    if(i < nx && j < ny){
         for(int kind = 0; kind < KIND_COUNT; kind++){
             if(canChange(kind, cells[k])){
                 scale = getScale(kind, speed, pressureScale);

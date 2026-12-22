@@ -37,7 +37,7 @@ const int METHOD_COUNT = 3;
 
 // Why an optimizer stopped in a time step.
 const int STOP_TOLERANCE = 0;       // the RMS reached the tolerance
-const int STOP_STALLED = 1;         // the loss barely improved anymore
+const int STOP_STALLED = 1;         // the loss stopped changing
 const int STOP_NO_STEP = 2;         // no step lowered the loss
 const int STOP_LIMIT = 3;           // it ran out of iterations
 const int STOP_COUNT = 4;

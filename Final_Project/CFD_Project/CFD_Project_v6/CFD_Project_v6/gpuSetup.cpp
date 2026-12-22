@@ -841,7 +841,7 @@ void Gpu::setTrialArgs(const Settings &settings){
 //
 // Pre:  makeBuffers was called.
 //
-// Post: Every argument is set except 15 (learningRate) and 16 (color), which
+// Post: Every argument is set except 15 (learningRate) and 16 (group), which
 //       sweepCoordinates sets.
 //****************************************************************************
 void Gpu::setCoordinateArgs(const Settings &settings){

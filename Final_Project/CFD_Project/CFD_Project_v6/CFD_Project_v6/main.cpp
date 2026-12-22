@@ -23,11 +23,10 @@ using namespace std;
 const int GRID_SCALE = 1;           // 1, 2 or 4 (4 is the finest grid)
 
 // The most optimizer iterations in each time step. Keep them the same, so the
-// comparison of the methods is fair. They are high, so each method stops
-// because it reached the tolerance or stopped improving.
-const int COORDINATE_ITERATIONS = 5000;
-const int GRADIENT_ITERATIONS = 5000;
-const int CONJUGATE_ITERATIONS = 5000;
+// comparison of the methods is fair.
+const int COORDINATE_ITERATIONS = 1000;
+const int GRADIENT_ITERATIONS = 1000;
+const int CONJUGATE_ITERATIONS = 1000;
 
 const double LEARNING_RATE = 0.1;
 const double TOLERANCE = 1e-5;      // a larger one skips most of the ramp

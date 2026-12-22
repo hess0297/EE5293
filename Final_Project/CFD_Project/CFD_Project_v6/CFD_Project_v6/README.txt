@@ -58,9 +58,9 @@ aircraft, but it lets the air react during a short simulation.
 
 SETTINGS (constants at the top of main.cpp)
     GRID_SCALE = 1;                1, 2 or 4 (uses geometry_*_x2/_x4.txt)
-    COORDINATE_ITERATIONS = 5000;  the most iterations in each time step
-    GRADIENT_ITERATIONS = 5000;    for each optimization method
-    CONJUGATE_ITERATIONS = 5000;
+    COORDINATE_ITERATIONS = 1000;  the most iterations in each time step
+    GRADIENT_ITERATIONS = 1000;    for each optimization method
+    CONJUGATE_ITERATIONS = 1000;
     LEARNING_RATE = 0.1;
     TOLERANCE = 1e-5;
     COMPARE_LEARNING_RATES = false; true uses 0.1, 1.0 and 0.01
@@ -73,8 +73,7 @@ WATER_INTERVALS or AIRFOIL_INTERVALS.
 The three iteration limits are the same, so the comparison is fair. An
 optimizer stops sooner for one of these reasons:
     tolerance   the RMS reached TOLERANCE
-    stalled     the loss dropped by less than 0.1% in 5 iterations in a row
-                (MIN_IMPROVEMENT and PATIENCE in optimizer.cpp)
+    stalled     the loss stopped changing (EPSILON in optimizer.cpp)
     no_step     no step size lowered the loss
     limit       it ran out of iterations
 If the check of the last RMS prints FAIL, look at the stop reasons.
@@ -210,3 +209,22 @@ OPTIMIZER COMPARISON
 - The program saves why each time step stopped and the time of every
   iteration.
 - compare_optimizers.py is new.
+
+LECTURE VERSION OF THE OPTIMIZERS
+The optimizers only use methods from the EE 5239 lectures:
+- Gradient descent: gradient methods part a, pages 15 to 18.
+- Armijo rule, cutting the step in half: part a, page 23.
+- Coordinate descent with a gradient step: Lecture 4, pages 7 to 10. Every
+  sweep uses the same order. The GPU changes a group of cells together, which
+  gives the same answer as one at a time (kernels/coordinates.cl).
+- Conjugate gradient: beta from Lecture 3, page 48, and the exact step from
+  Lecture 3, page 43. These need a quadratic loss, so the loss is treated as
+  a quadratic near the current flow (part a, page 21). The Armijo rule then
+  checks the step with the real loss.
+- Stopping: Lecture 5, page 39. The change is divided by the loss, because
+  the loss is a very small number.
+Removed: the Polak-Ribiere+ rules, restarts, limits on the parabola step, and
+stopping after five weak iterations in a row.
+The lectures need the gradient but do not say how to calculate it. The code
+measures each slope with a small change up and down (kernels/gradients.cl).
+Results from before this change can not be mixed with new ones.

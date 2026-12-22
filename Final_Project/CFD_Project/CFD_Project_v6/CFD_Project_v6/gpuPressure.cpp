@@ -48,7 +48,7 @@ void Gpu::solvePressure(double tolerance){
     int iterations = 0;
     double goal = tolerance * pressureScale;
     double norm = 0.0;              // gradient dot gradient
-    double oldNorm = 0.0;
+    double slope = 0.0;             // direction dot gradient
     double curvature = 0.0;         // direction dot (A * direction)
     double step = 0.0;
     double beta = 0.0;              // 0 makes the first direction -gradient
@@ -62,18 +62,20 @@ void Gpu::solvePressure(double tolerance){
         runKernel(pressureDirectionKernel, count);
         runKernel(matrixKernel, count);
 
-        // The exact line search of a quadratic function.
+        // The exact line search of a quadratic function (Lecture 3, page 43).
         curvature = findDotProduct(pressureDirection, matrixProduct, count);
         if(curvature <= 0.0 || !isfinite(curvature)){
             stopWithError("The pressure problem can not be solved");
         }
-        step = norm / curvature;
+        slope = findDotProduct(pressureDirection, pressureGradient, count);
+        step = -slope / curvature;
         addScaled(p, pressureDirection, step);
         addScaled(pressureGradient, matrixProduct, step);
 
-        oldNorm = norm;
+        // Lecture 3, page 48. matrixProduct is A * direction.
+        beta = findDotProduct(pressureGradient, matrixProduct, count)
+               / curvature;
         norm = findDotProduct(pressureGradient, pressureGradient, count);
-        beta = norm / oldNorm;
         iterations++;
     }
 }// end solvePressure

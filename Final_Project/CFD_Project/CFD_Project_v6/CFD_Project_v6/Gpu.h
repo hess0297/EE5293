@@ -26,9 +26,9 @@ using namespace std;
 // How many numbers a reduction kernel adds. This must match reductions.cl.
 const int BLOCK_SIZE = 128;
 
-// Coordinate descent splits the cells into 5 x 5 colors. This must match
-// COLOR_SPACING in coordinates.cl.
-const int COLOR_COUNT = 25;
+// Coordinate descent updates cells together if they are 5 cells apart. This
+// must match GROUP_SPACING in coordinates.cl.
+const int GROUP_SPACING = 5;
 
 // Each cell has three values: u, v and p.
 const int VALUES_PER_CELL = 3;
