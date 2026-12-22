@@ -4,7 +4,7 @@
 // Class:      EE 5239
 // Program:    Final Project - output.h
 //
-// Purpose: Functions that measure the flow rates and save the CSV files.
+// Purpose: Functions that measure the flow and save the CSV files.
 //****************************************************************************
 #ifndef OUTPUT_H
 #define OUTPUT_H
@@ -17,6 +17,8 @@ using namespace std;
 double findInletFlow(const Flow &flow, double dx);
 void findOutletFlows(const Flow &flow, double dx, double &right, double &top,
                      double &other);
+double findInletPressure(const Flow &flow);
+double findFrontPressure(const Flow &flow);
 
 void saveFlow(const string &filename, const Flow &flow, double dx);
 void saveHistory(const string &filename, const Result history[], int steps,

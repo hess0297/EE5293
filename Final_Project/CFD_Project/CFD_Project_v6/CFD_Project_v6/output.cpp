@@ -4,7 +4,7 @@
 // Class:      EE 5239
 // Program:    Final Project - output.cpp
 //
-// Purpose: Measures the flow rates and saves the results as CSV files.
+// Purpose: Measures the flow and saves the results as CSV files.
 //****************************************************************************
 #include <fstream>
 #include <iomanip>
@@ -80,6 +80,66 @@ void findOutletFlows(const Flow &flow, double dx, double &right, double &top,
         }
     }
 }// end findOutletFlows
+
+//****************************************************************************
+// Purpose: Calculate the average pressure next to the inlet. The outlets have
+//          zero pressure, so this is also the pressure drop of a pipe.
+//
+// Parameters: flow - the grid
+//
+// Pre:  Every inlet is on the left edge of the grid.
+//
+// Post: Returns the average pressure in Pa, or 0 if there is no inlet.
+//****************************************************************************
+double findInletPressure(const Flow &flow){
+    double total = 0.0;
+    double average = 0.0;
+    int inletCells = 0;
+
+    for(int j = 0; j < flow.getNy(); j++){
+        if(flow.isType(0, j, INLET) && flow.isType(1, j, FLUID)){
+            total += flow.getP(flow.getIndex(1, j));
+            inletCells++;
+        }
+    }
+
+    if(inletCells > 0){
+        average = total / inletCells;
+    }
+
+    return average;
+}// end findInletPressure
+
+//****************************************************************************
+// Purpose: Find the highest pressure on the front of an object, where the
+//          fluid is stopped by it.
+//
+// Parameters: flow - the grid
+//
+// Pre:  None
+//
+// Post: Returns the pressure in Pa, or 0 if there is no object.
+//****************************************************************************
+double findFrontPressure(const Flow &flow){
+    double highest = 0.0;
+    double pressure = 0.0;
+    bool isFound = false;
+
+    for(int i = 0; i < flow.getNx(); i++){
+        for(int j = 0; j < flow.getNy(); j++){
+            // The fluid moves to the right, so the front faces left.
+            if(flow.isType(i, j, FLUID) && flow.isType(i + 1, j, WALL)){
+                pressure = flow.getP(flow.getIndex(i, j));
+                if(!isFound || pressure > highest){
+                    highest = pressure;
+                    isFound = true;
+                }
+            }
+        }
+    }
+
+    return highest;
+}// end findFrontPressure
 
 //****************************************************************************
 // Purpose: Save the velocity and pressure of every cell.

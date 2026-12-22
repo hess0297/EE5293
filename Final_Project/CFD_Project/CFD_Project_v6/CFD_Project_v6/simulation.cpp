@@ -29,7 +29,7 @@ void openTimeFiles(const RunInfo &run, ofstream &speedFile,
                    ofstream &convergenceFile);
 void saveTimeStep(ofstream &speedFile, int step, double time, double speed,
                   const Result &result, double seconds, const Flow &flow,
-                  double dx);
+                  const Settings &settings);
 void saveResiduals(ofstream &convergenceFile, int step,
                    const double residuals[], int count);
 bool checkRun(const Result history[], const Settings &settings);
@@ -145,7 +145,7 @@ void solveTimeSteps(Gpu &gpu, const Settings &settings, const RunInfo &run,
         gpu.downloadFlow(flow);
 
         saveTimeStep(speedFile, k + 1, time, speed, history[k],
-                     omp_get_wtime() - startTime, flow, settings.dx);
+                     omp_get_wtime() - startTime, flow, settings);
         saveResiduals(convergenceFile, k + 1, residuals,
                       history[k].iterations + 1);
 
@@ -185,7 +185,7 @@ void openTimeFiles(const RunInfo &run, ofstream &speedFile,
         stopWithError("Cannot save " + speedName);
     }
     speedFile << "step,time_s,speed_m_s,iterations,rms,seconds,"
-              << "inlet_flow,outlet_flow\n";
+              << "inlet_flow,outlet_flow,pressure_pa\n";
 
     convergenceFile.open(convergenceName);
     if(!convergenceFile){
@@ -195,8 +195,9 @@ void openTimeFiles(const RunInfo &run, ofstream &speedFile,
 }// end openTimeFiles
 
 //****************************************************************************
-// Purpose: Save one time step. The inlet and outlet flow show how the flow
-//          reacts to the step or the ramp.
+// Purpose: Save one time step. The pressure shows how the fluid reacts to
+//          the step or the ramp. It is measured next to the inlet of the
+//          water pipe, or on the front of the airfoil.
 //
 // Parameters: speedFile - the file to write
 //             step      - the time step number, starting at 1
@@ -205,7 +206,7 @@ void openTimeFiles(const RunInfo &run, ofstream &speedFile,
 //             result    - what the optimizer did
 //             seconds   - how long the run has taken so far
 //             flow      - the flow at the end of the time step
-//             dx        - size of a cell, m
+//             settings  - the simulation
 //
 // Pre:  speedFile is open.
 //
@@ -213,16 +214,25 @@ void openTimeFiles(const RunInfo &run, ofstream &speedFile,
 //****************************************************************************
 void saveTimeStep(ofstream &speedFile, int step, double time, double speed,
                   const Result &result, double seconds, const Flow &flow,
-                  double dx){
+                  const Settings &settings){
     double right = 0.0;
     double top = 0.0;
     double other = 0.0;
+    double pressure = 0.0;
 
-    findOutletFlows(flow, dx, right, top, other);
+    findOutletFlows(flow, settings.dx, right, top, other);
+
+    if(settings.isAirfoil){
+        pressure = findFrontPressure(flow);
+    }
+    else{
+        pressure = findInletPressure(flow);
+    }
+
     speedFile << step << ',' << time << ',' << speed << ','
               << result.iterations << ',' << result.finalRms << ','
-              << seconds << ',' << findInletFlow(flow, dx) << ','
-              << right + top + other << endl;
+              << seconds << ',' << findInletFlow(flow, settings.dx) << ','
+              << right + top + other << ',' << pressure << endl;
 }// end saveTimeStep
 
 //****************************************************************************

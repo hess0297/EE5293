@@ -9,6 +9,7 @@ Purpose:  Makes simple plots from the CSV files in the results folder:
               - speed and pressure of the final flow
               - inlet speed versus time
               - inlet and outlet flow versus time (the step or ramp response)
+              - pressure versus time, one line for each optimizer
           Run it from the project folder:
               pip install numpy pandas matplotlib
               python plot_results.py
@@ -121,5 +122,56 @@ for filename in glob.glob(os.path.join(results_folder, "speed_*.csv")):
     plt.tight_layout()
     plt.savefig(os.path.join(plot_folder, "response_" + name + ".png"))
     plt.close()
+
+# 5. Pressure versus time. Each picture compares the three optimizers.
+# The line styles are different so lines on top of each other can be seen.
+methods = ["coordinate_descent", "gradient_descent",
+           "nonlinear_conjugate_gradient"]
+labels = ["coordinate descent", "gradient descent", "conjugate gradient"]
+colors = ["#257de0", "#f47230", "#00b894"]
+styles = ["-", "--", ":"]
+places = {"water_pipe": "at the pipe inlet",
+          "airfoil": "on the front of the airfoil"}
+
+for geometry in ["water_pipe", "airfoil"]:
+    for test in ["step", "ramp"]:
+        # Find every learning rate, using the names of the files.
+        case = geometry + "_" + test + "_"
+        rates = []
+        for filename in sorted(glob.glob(os.path.join(
+                results_folder, "speed_" + case + "*.csv"))):
+            rate = short_name(filename).split("_lr_")[1]
+            if rate not in rates:
+                rates.append(rate)
+
+        for rate in rates:
+            lines = 0
+            plt.figure(figsize=(8, 4.5))
+            for k in range(len(methods)):
+                filename = os.path.join(results_folder, "speed_" + case
+                                        + methods[k] + "_lr_" + rate + ".csv")
+                if os.path.exists(filename):
+                    data = pd.read_csv(filename)
+
+                    # The first time step is skipped. The optimizer is still
+                    # settling there, so its pressure has no meaning.
+                    data = data[data["step"] > 1]
+                    if len(data) > 0 and "pressure_pa" in data.columns:
+                        plt.plot(data["time_s"], data["pressure_pa"],
+                                 color=colors[k], linestyle=styles[k],
+                                 linewidth=2, label=labels[k])
+                        lines = lines + 1
+
+            if lines > 0:
+                plt.xlabel("Simulation time (seconds)")
+                plt.ylabel("Pressure (Pa)")
+                plt.title("Pressure " + places[geometry] + ", " + test
+                          + " (learning rate " + str(float(rate)) + ")")
+                plt.legend()
+                plt.grid(True, alpha=0.3)
+                plt.tight_layout()
+                plt.savefig(os.path.join(plot_folder, "pressure_" + case
+                                         + "lr_" + rate + ".png"), dpi=130)
+            plt.close()
 
 print("Saved plots in " + plot_folder)

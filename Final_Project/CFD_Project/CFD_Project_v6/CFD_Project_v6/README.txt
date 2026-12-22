@@ -76,7 +76,7 @@ the last RMS prints FAIL, the optimizer ran out of iterations.
 OUTPUT (results folder)
 summary.csv         one row per finished simulation
 speed_*.csv         each step's inlet speed, RMS, iterations, run time,
-                    inlet flow and outlet flow
+                    inlet flow, outlet flow and pressure
 convergence_*.csv   RMS after each optimizer iteration
 history_*.csv       one row per time step
 flow_*.csv          final velocity and pressure of every cell
@@ -85,7 +85,11 @@ flow_water_pipe_ramp_gradient_descent_lr_0.100000.csv
 Files from older versions have no step or ramp in the name. Move them out of
 the results folder, or they will show up in the new plots.
 To plot: python plot_results.py
-The response_*.png plots show how each case reacts to the step or ramp.
+The pressure_*.png plots show how each case reacts to the step or ramp. The
+pressure is the average next to the pipe inlet, or the highest pressure on the
+front of the airfoil. The outlets have zero pressure.
+The response_*.png plots compare the inlet and outlet flow. The two lines are
+on top of each other, because the fluid can not be compressed.
 The speed and convergence files are saved every time step, so progress
 is kept if a long run is stopped. They can not be used to restart a run.
 
