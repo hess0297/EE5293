@@ -1,0 +1,88 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\main.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
+      "RelativeMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|solutionrelative:main.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\kernels\\gradients.cl||{8B382828-6202-11D1-8870-0000F87579D2}",
+      "RelativeMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|solutionrelative:kernels\\gradients.cl||{8B382828-6202-11D1-8870-0000F87579D2}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\optimizer.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
+      "RelativeMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|solutionrelative:optimizer.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\optimizer.h||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
+      "RelativeMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|solutionrelative:optimizer.h||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 1,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "gradients.cl",
+              "DocumentMoniker": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\kernels\\gradients.cl",
+              "RelativeDocumentMoniker": "kernels\\gradients.cl",
+              "ToolTip": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\kernels\\gradients.cl",
+              "RelativeToolTip": "kernels\\gradients.cl",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
+              "WhenOpened": "2026-12-21T19:14:14.009Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "main.cpp",
+              "DocumentMoniker": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\main.cpp",
+              "RelativeDocumentMoniker": "main.cpp",
+              "ToolTip": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\main.cpp*",
+              "RelativeToolTip": "main.cpp*",
+              "ViewState": "AgIAAAwAAAAAAAAAAAAAACQAAAAeAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000677|",
+              "WhenOpened": "2026-12-21T19:12:09.393Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "optimizer.h",
+              "DocumentMoniker": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\optimizer.h",
+              "RelativeDocumentMoniker": "optimizer.h",
+              "ToolTip": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\optimizer.h",
+              "RelativeToolTip": "optimizer.h",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABYAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000680|",
+              "WhenOpened": "2026-12-21T19:06:17.225Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "optimizer.cpp",
+              "DocumentMoniker": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\optimizer.cpp",
+              "RelativeDocumentMoniker": "optimizer.cpp",
+              "ToolTip": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Water_Pipe_Airfoil_GPU_Project_claude\\CFD_Water_Pipe_Airfoil_GPU_Project\\optimizer.cpp",
+              "RelativeToolTip": "optimizer.cpp",
+              "ViewState": "AgIAAIYAAAAAAAAAAADwv4gAAAAIAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000677|",
+              "WhenOpened": "2026-12-21T19:06:11.193Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

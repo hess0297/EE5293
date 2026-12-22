@@ -1,0 +1,335 @@
+
+\documentclass[12pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Optimization Methods for Pressure Correction in Computational Fluid Dynamics}
+\author{Timothy Hess}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+% Briefly describe the project objective, methods,
+% and major findings after completing the analysis.
+\end{abstract}
+
+\section{Introduction}
+
+nonlinear.cpp	NEW. Calculate nonlinear momentum and continuity residuals; implement optimization updates.	High
+nonlinear.h	NEW. Declare the nonlinear objective and optimization functions.	Low
+simulation.cpp	Add a nonlinear optimization stage after initializing the flow. Track convergence and runtime.	Medium
+cfd.h	Add optimizer settings, convergence metrics, and function declarations if not using nonlinear.h.	Low
+main.cpp	Add a nonlinear experiment option and select optimizers.	Low
+diagnostics_output.cpp	Record nonlinear objective values and convergence history.	Low
+visualize_experiments.py	Plot nonlinear objective versus iteration and compare optimizer runtimes.	Low
+CFD_Pressure_Visual_Studio.vcxproj	Register the new .cpp file in Visual Studio.	Low
+
+\subsection{Background}
+Computation fluid dynamics is the numerical simulation
+of fluid using mathematical models. Using the equations of
+motion of fluid, CFD is able to simulate with high accuracy
+the behavior of physical fluids under real world conditions
+and through nearly endless geometries.
+
+The Navier-Stokes equations are one of the most commonly
+used mathematical models to describe the motion of fluids.
+The equations govern conservation of momentum and continuity
+of fluid through control volumes.
+By incorporation many of these control volumes into
+a computational grid and discretizing the equations,
+properties of the fluid such as velocity and pressure
+can be approximated throughout a domain. 
+
+For incompressible flow, velocity must satisfy
+% Introduce computational fluid dynamics (CFD).
+% Explain the importance of pressure correction
+% for incompressible fluid flow.
+
+\subsection{Project Objectives}
+% Compare different numerical methods for solving
+% the pressure Poisson equation.
+% Evaluate accuracy, convergence, and computational cost.
+
+\section{Mathematical Background}
+
+\subsection{Navier--Stokes Equations}
+
+The incompressible Navier--Stokes momentum equation is
+
+\begin{equation}
+\frac{\partial \mathbf{u}}{\partial t}
++(\mathbf{u}\cdot\nabla)\mathbf{u}
+=
+-\frac{1}{\rho}\nabla p
++\nu\nabla^2\mathbf{u}.
+\end{equation}
+
+The incompressibility condition is
+
+\begin{equation}
+\nabla\cdot\mathbf{u}=0.
+\end{equation}
+
+where
+\begin{itemize}
+    \item $\mathbf{u}$ is the velocity vector.
+    \item $p$ is pressure.
+    \item $\rho$ is fluid density.
+    \item $\nu$ is kinematic viscosity.
+\end{itemize}
+
+\subsection{Pressure Correction}
+
+The predicted velocity $\mathbf{u}^*$ is corrected using
+
+\begin{equation}
+\mathbf{u}^{n+1}
+=
+\mathbf{u}^*
+-\frac{\Delta t}{\rho}\nabla p.
+\end{equation}
+
+Taking the divergence gives the pressure Poisson equation:
+
+\begin{equation}
+\nabla^2p
+=
+\frac{\rho}{\Delta t}
+\nabla\cdot\mathbf{u}^*.
+\end{equation}
+
+% Explain how pressure correction reduces divergence.
+% Describe the boundary conditions used.
+
+\subsection{Discretization}
+
+% Describe the finite-difference grid.
+% Explain how spatial derivatives are approximated.
+% Include the discretized pressure Poisson equation.
+
+The resulting linear system is written as
+
+\begin{equation}
+Ap=b.
+\end{equation}
+
+\section{Optimization Methods}
+
+\subsection{Optimization Formulation}
+
+For a symmetric positive-definite pressure system,
+the linear solve can be formulated as
+
+\begin{equation}
+\min_p f(p)
+=
+\frac{1}{2}p^TAp-b^Tp.
+\end{equation}
+
+The gradient is
+
+\begin{equation}
+\nabla f(p)=Ap-b.
+\end{equation}
+
+% Explain the relationship between minimizing
+% the objective and solving the pressure equation.
+% Address the pressure reference/nullspace if needed.
+
+\subsection{No Pressure Correction}
+
+% Describe the baseline simulation.
+% Velocity is predicted but not pressure-corrected.
+% An approximate pressure field may be calculated
+% for visualization only.
+
+\subsection{Jacobi Iteration}
+
+% Explain the conventional iterative pressure solver.
+% Include the update equation.
+
+\subsection{Gradient Descent}
+
+The gradient descent update is
+
+\begin{equation}
+p_{k+1}
+=
+p_k-\alpha_k\nabla f(p_k).
+\end{equation}
+
+% Explain the step size and stopping criterion.
+
+\subsection{Conjugate Gradient}
+
+% Explain the conjugate gradient method.
+% Include the main update equations.
+% Discuss why it is suitable for the Poisson system.
+
+\section{CFD Implementation}
+
+\subsection{Software Structure}
+
+% Describe the C++ CFD solver.
+% Explain how pressure correction algorithms
+% are implemented as interchangeable modules.
+% Describe Python geometry generation and plotting.
+
+\subsection{Simulation Geometries}
+
+Four geometries are considered:
+
+\begin{enumerate}
+    \item Straight channel
+    \item Channel with obstacle
+    \item Forward-facing step
+    \item Backward-facing step
+\end{enumerate}
+
+% Insert geometry figures here.
+
+\subsection{Simulation Parameters}
+
+\begin{table}[H]
+\centering
+\caption{Simulation parameters}
+\begin{tabular}{ll}
+\toprule
+Parameter & Value \\
+\midrule
+Grid dimensions & TBD \\
+Time step & TBD \\
+Fluid density & TBD \\
+Kinematic viscosity & TBD \\
+Inlet velocity & TBD \\
+Maximum time steps & TBD \\
+Convergence tolerance & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Boundary Conditions}
+
+% Explain inlet, outlet, and wall conditions.
+% Describe the pressure boundary conditions.
+
+\section{Evaluation Metrics}
+
+\subsection{Velocity Divergence}
+
+The root-mean-square velocity divergence is
+
+\begin{equation}
+D_{\mathrm{RMS}}
+=
+\sqrt{
+\frac{1}{N}
+\sum_{i=1}^{N}
+(\nabla\cdot\mathbf{u}_i)^2
+}.
+\end{equation}
+
+\subsection{Pressure Solver Residual}
+
+\begin{equation}
+r=b-Ap.
+\end{equation}
+
+% Describe the residual norm and convergence tolerance.
+
+\subsection{Mass Conservation}
+
+% Compare inlet and outlet flow rates.
+% Define the mass conservation error.
+
+\subsection{Computational Efficiency}
+
+% Measure runtime and iteration count.
+% Use identical stopping criteria for comparison.
+
+\section{Results}
+
+\subsection{Baseline Simulation}
+
+% Present results without pressure correction.
+% Discuss velocity, pressure estimates, and divergence.
+
+\subsection{Pressure-Corrected Simulations}
+
+% Present velocity and pressure plots.
+% Compare the different correction algorithms.
+
+\subsection{Convergence Comparison}
+
+% Insert residual versus iteration plots.
+% Compare convergence rates.
+
+\subsection{Computational Performance}
+
+\begin{table}[H]
+\centering
+\caption{Pressure solver performance comparison}
+\begin{tabular}{lccc}
+\toprule
+Method & Iterations & Runtime (s) & Residual \\
+\midrule
+No correction & -- & TBD & -- \\
+Jacobi & TBD & TBD & TBD \\
+Gradient descent & TBD & TBD & TBD \\
+Conjugate gradient & TBD & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Geometry Comparison}
+
+% Compare the four geometries.
+% Discuss how geometry affects solver performance.
+
+\section{Discussion}
+
+\subsection{Accuracy and Convergence}
+
+% Which algorithms converged fastest?
+% Which methods produced the lowest divergence?
+% Did all corrected methods approach the same solution?
+
+\subsection{Computational Tradeoffs}
+
+% Compare runtime, iterations, and accuracy.
+% Explain differences between the algorithms.
+
+\subsection{Limitations}
+
+% Discuss grid resolution, boundary conditions,
+% numerical stability, and model assumptions.
+
+\section{Conclusion}
+
+% Summarize the main findings.
+% Identify the most effective method.
+% Discuss possible improvements or future work.
+
+\begin{thebibliography}{9}
+
+\bibitem{navier}
+% Reference for incompressible Navier--Stokes equations.
+
+\bibitem{projection}
+% Reference for pressure projection methods.
+
+\bibitem{optimization}
+% EE5239 lecture notes or optimization textbook.
+
+\end{thebibliography}
+
+\end{document}

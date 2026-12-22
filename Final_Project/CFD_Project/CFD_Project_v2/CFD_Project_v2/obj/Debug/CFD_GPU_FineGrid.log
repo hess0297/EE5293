@@ -1,0 +1,11 @@
+﻿  main.cpp
+C:\Users\count\OneDrive\Desktop\Fall26\EE5293\Final Project\CFD_Project\CFD_Project_v2\CFD_Project_v2\main.cpp(294,40): warning C4267: '=': conversion from 'size_t' to 'int', possible loss of data
+C:\Users\count\OneDrive\Desktop\Fall26\EE5293\Final Project\CFD_Project\CFD_Project_v2\CFD_Project_v2\main.cpp(338,15): warning C4267: 'initializing': conversion from 'size_t' to 'int', possible loss of data
+  geometry.cpp
+  output.cpp
+C:\Users\count\OneDrive\Desktop\Fall26\EE5293\Final Project\CFD_Project\CFD_Project_v2\CFD_Project_v2\output.cpp(45,15): warning C4267: 'initializing': conversion from 'size_t' to 'int', possible loss of data
+  gpuSetup.cpp
+  gpuMath.cpp
+  optimizer.cpp
+  Generating Code...
+  CFD_GPU_FineGrid.vcxproj -> C:\Users\count\OneDrive\Desktop\Fall26\EE5293\Final Project\CFD_Project\CFD_Project_v2\CFD_Project_v2\bin\Debug\CFD_GPU_FineGrid.exe

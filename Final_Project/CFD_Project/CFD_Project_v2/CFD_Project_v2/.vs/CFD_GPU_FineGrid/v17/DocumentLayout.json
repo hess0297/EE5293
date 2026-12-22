@@ -1,0 +1,37 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Project_v2\\CFD_Project_v2\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Project_v2\\CFD_Project_v2\\main.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
+      "RelativeMoniker": "D:0:0:{61F6EC86-5B41-4C6F-89AF-CE6E4838D744}|CFD_GPU_FineGrid.vcxproj|solutionrelative:main.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 0,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "main.cpp",
+              "DocumentMoniker": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Project_v2\\CFD_Project_v2\\main.cpp",
+              "RelativeDocumentMoniker": "main.cpp",
+              "ToolTip": "C:\\Users\\count\\OneDrive\\Desktop\\Fall26\\EE5293\\Final Project\\CFD_Project\\CFD_Project_v2\\CFD_Project_v2\\main.cpp",
+              "RelativeToolTip": "main.cpp",
+              "ViewState": "AgIAAAYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000677|",
+              "WhenOpened": "2026-12-21T20:10:21.042Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
