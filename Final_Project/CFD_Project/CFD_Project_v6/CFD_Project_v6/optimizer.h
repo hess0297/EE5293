@@ -13,6 +13,6 @@
 #include "Gpu.h"
 
 Result optimize(Gpu &gpu, const Settings &settings, int method,
-                double residuals[]);
+                double residuals[], double seconds[]);
 
 #endif

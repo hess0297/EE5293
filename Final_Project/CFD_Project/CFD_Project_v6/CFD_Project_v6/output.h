@@ -24,7 +24,8 @@ void saveFlow(const string &filename, const Flow &flow, double dx);
 void saveHistory(const string &filename, const Result history[], int steps,
                  double dt);
 void addSummary(const string &filename, bool isFirst, const RunInfo &run,
-                const Settings &settings, const Flow &flow, double lastRms,
-                double seconds);
+                const Settings &settings, const Flow &flow,
+                const Result history[], double seconds);
+int countStops(const Result history[], int steps, int reason);
 
 #endif

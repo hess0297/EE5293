@@ -31,7 +31,8 @@ void saveTimeStep(ofstream &speedFile, int step, double time, double speed,
                   const Result &result, double seconds, const Flow &flow,
                   const Settings &settings);
 void saveResiduals(ofstream &convergenceFile, int step,
-                   const double residuals[], int count);
+                   const double residuals[], const double seconds[],
+                   int count);
 bool checkRun(const Result history[], const Settings &settings);
 void printCheck(bool isPassed);
 
@@ -71,7 +72,7 @@ bool runSimulation(Gpu &gpu, const Settings &settings, const RunInfo &run,
     saveHistory(RESULTS_FOLDER + "history_" + run.fileName + ".csv", history,
                 settings.timeSteps, settings.dt);
     addSummary(RESULTS_FOLDER + "summary.csv", isFirst, run, settings, flow,
-               history[settings.timeSteps - 1].finalRms, seconds);
+               history, seconds);
     cout << "  Saved files (" << seconds << " seconds)" << endl;
 
     isPassed = checkRun(history, settings);
@@ -125,6 +126,7 @@ void solveTimeSteps(Gpu &gpu, const Settings &settings, const RunInfo &run,
     ofstream speedFile;
     ofstream convergenceFile;
     double *residuals = new double[settings.maxIterations + 1];
+    double *seconds = new double[settings.maxIterations + 1];
     double startTime = omp_get_wtime();
     double time = 0.0;
     double speed = 0.0;
@@ -140,13 +142,13 @@ void solveTimeSteps(Gpu &gpu, const Settings &settings, const RunInfo &run,
         gpu.beginTimeStep();
         gpu.setBoundarySpeed(speed);
         gpu.makeStartingGuess(settings.tolerance);
-        history[k] = optimize(gpu, settings, method, residuals);
+        history[k] = optimize(gpu, settings, method, residuals, seconds);
         gpu.finishTimeStep();
         gpu.downloadFlow(flow);
 
         saveTimeStep(speedFile, k + 1, time, speed, history[k],
                      omp_get_wtime() - startTime, flow, settings);
-        saveResiduals(convergenceFile, k + 1, residuals,
+        saveResiduals(convergenceFile, k + 1, residuals, seconds,
                       history[k].iterations + 1);
 
         if(k % PRINT_EVERY == 0 || k == settings.timeSteps - 1){
@@ -160,6 +162,7 @@ void solveTimeSteps(Gpu &gpu, const Settings &settings, const RunInfo &run,
     speedFile.close();
     convergenceFile.close();
     delete [] residuals;
+    delete [] seconds;
 }// end solveTimeSteps
 
 //****************************************************************************
@@ -191,7 +194,7 @@ void openTimeFiles(const RunInfo &run, ofstream &speedFile,
     if(!convergenceFile){
         stopWithError("Cannot save " + convergenceName);
     }
-    convergenceFile << "step,iteration,rms\n";
+    convergenceFile << "step,iteration,rms,seconds\n";
 }// end openTimeFiles
 
 //****************************************************************************
@@ -241,6 +244,7 @@ void saveTimeStep(ofstream &speedFile, int step, double time, double speed,
 // Parameters: convergenceFile - the file to write
 //             step            - the time step number, starting at 1
 //             residuals       - the RMS values
+//             seconds         - the time when each RMS was reached
 //             count           - number of values
 //
 // Pre:  convergenceFile is open.
@@ -248,9 +252,11 @@ void saveTimeStep(ofstream &speedFile, int step, double time, double speed,
 // Post: One row is added to the file for each value.
 //****************************************************************************
 void saveResiduals(ofstream &convergenceFile, int step,
-                   const double residuals[], int count){
+                   const double residuals[], const double seconds[],
+                   int count){
     for(int k = 0; k < count; k++){
-        convergenceFile << step << ',' << k << ',' << residuals[k] << '\n';
+        convergenceFile << step << ',' << k << ',' << residuals[k] << ','
+                        << seconds[k] << '\n';
     }
     convergenceFile.flush();        // keep the rows if the run is stopped
 }// end saveResiduals
@@ -291,6 +297,13 @@ bool checkRun(const Result history[], const Settings &settings){
     printCheck(isConverged);
     cout << "last RMS " << lastRms << ", tolerance " << settings.tolerance
          << endl;
+
+    cout << "  Time steps that stopped because of:";
+    for(int r = 0; r < STOP_COUNT; r++){
+        cout << " " << STOP_NAMES[r] << " "
+             << countStops(history, settings.timeSteps, r);
+    }
+    cout << endl;
 
     return isRunning && isStable && isConverged;
 }// end checkRun

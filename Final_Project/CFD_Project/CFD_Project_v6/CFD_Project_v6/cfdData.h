@@ -35,6 +35,15 @@ const int GRADIENT_DESCENT = 1;
 const int CONJUGATE_GRADIENT = 2;
 const int METHOD_COUNT = 3;
 
+// Why an optimizer stopped in a time step.
+const int STOP_TOLERANCE = 0;       // the RMS reached the tolerance
+const int STOP_STALLED = 1;         // the loss barely improved anymore
+const int STOP_NO_STEP = 2;         // no step lowered the loss
+const int STOP_LIMIT = 3;           // it ran out of iterations
+const int STOP_COUNT = 4;
+const string STOP_NAMES[STOP_COUNT] = {"tolerance", "stalled", "no_step",
+                                       "limit"};
+
 // Everything needed to describe one simulation. makeSettings in main.cpp
 // fills in every member.
 struct Settings{
@@ -70,6 +79,8 @@ struct Result{
     double initialRms;
     double finalRms;
     double loss;
+    double seconds;                 // time used by the optimizer
+    int stopReason;                 // STOP_TOLERANCE, STOP_STALLED, ...
 };
 
 void stopWithError(const string &message);

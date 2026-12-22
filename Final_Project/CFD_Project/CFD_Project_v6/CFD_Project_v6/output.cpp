@@ -201,18 +201,44 @@ void saveHistory(const string &filename, const Result history[], int steps,
 
     outfile << setprecision(CSV_DIGITS);
     outfile << "step,sim_time_s,iterations,initial_rms,final_rms,"
-            << "final_objective\n";
+            << "final_objective,optimizer_seconds,stop_reason\n";
 
     for(int k = 0; k < steps; k++){
         outfile << k + 1 << ',' << (k + 1) * dt << ','
                 << history[k].iterations << ','
                 << history[k].initialRms << ','
                 << history[k].finalRms << ','
-                << history[k].loss << '\n';
+                << history[k].loss << ','
+                << history[k].seconds << ','
+                << STOP_NAMES[history[k].stopReason] << '\n';
     }
 
     outfile.close();
 }// end saveHistory
+
+//****************************************************************************
+// Purpose: Count the time steps that stopped for one reason.
+//
+// Parameters: history - one Result for each time step
+//             steps   - number of time steps
+//             reason  - STOP_TOLERANCE, STOP_STALLED, STOP_NO_STEP or
+//                       STOP_LIMIT
+//
+// Pre:  None
+//
+// Post: Returns the number of time steps.
+//****************************************************************************
+int countStops(const Result history[], int steps, int reason){
+    int total = 0;
+
+    for(int k = 0; k < steps; k++){
+        if(history[k].stopReason == reason){
+            total++;
+        }
+    }
+
+    return total;
+}// end countStops
 
 //****************************************************************************
 // Purpose: Add one simulation to the summary file.
@@ -222,17 +248,17 @@ void saveHistory(const string &filename, const Result history[], int steps,
 //             run      - the names of the simulation
 //             settings - the simulation
 //             flow     - the final flow
-//             lastRms  - the RMS at the end of the last time step
+//             history  - one Result for each time step
 //             seconds  - how long the simulation took to run
 //
-// Pre:  None
+// Pre:  settings.timeSteps > 0
 //
 // Post: The first simulation starts a new file. The others add a row to it.
 //       Ends the program if the file can not be opened.
 //****************************************************************************
 void addSummary(const string &filename, bool isFirst, const RunInfo &run,
-                const Settings &settings, const Flow &flow, double lastRms,
-                double seconds){
+                const Settings &settings, const Flow &flow,
+                const Result history[], double seconds){
     ofstream outfile;
     double inlet = findInletFlow(flow, settings.dx);
     double outlet = 0.0;
@@ -240,10 +266,20 @@ void addSummary(const string &filename, bool isFirst, const RunInfo &run,
     double top = 0.0;
     double other = 0.0;
     double error = 0.0;
+    double optimizerSeconds = 0.0;
+    double totalRms = 0.0;
+    int iterations = 0;
+    int steps = settings.timeSteps;
 
     findOutletFlows(flow, settings.dx, right, top, other);
     outlet = right + top + other;
     error = fabs(outlet - inlet) / fmax(fabs(inlet), SMALLEST_FLOW);
+
+    for(int k = 0; k < steps; k++){
+        iterations += history[k].iterations;
+        optimizerSeconds += history[k].seconds;
+        totalRms += history[k].finalRms;
+    }
 
     if(isFirst){
         outfile.open(filename);
@@ -260,14 +296,25 @@ void addSummary(const string &filename, bool isFirst, const RunInfo &run,
         outfile << "geometry,input,method,learning_rate,steps,seconds,"
                 << "final_rms,inlet_flux,outlet_flux,outlet_flux_right,"
                 << "outlet_flux_top,outlet_flux_other,"
-                << "relative_flux_error\n";
+                << "relative_flux_error,iterations,optimizer_seconds,"
+                << "average_rms";
+        for(int r = 0; r < STOP_COUNT; r++){
+            outfile << ",stop_" << STOP_NAMES[r];
+        }
+        outfile << '\n';
     }
 
     outfile << run.geometry << ',' << run.input << ',' << run.method << ','
-            << settings.learningRate << ',' << settings.timeSteps << ','
-            << seconds << ',' << lastRms << ',' << inlet << ','
-            << outlet << ',' << right << ',' << top << ',' << other << ','
-            << error << '\n';
+            << settings.learningRate << ',' << steps << ','
+            << seconds << ',' << history[steps - 1].finalRms << ','
+            << inlet << ',' << outlet << ',' << right << ','
+            << top << ',' << other << ',' << error << ','
+            << iterations << ',' << optimizerSeconds << ','
+            << totalRms / steps;
+    for(int r = 0; r < STOP_COUNT; r++){
+        outfile << ',' << countStops(history, steps, r);
+    }
+    outfile << '\n';
 
     outfile.close();
 }// end addSummary

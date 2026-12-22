@@ -11,12 +11,13 @@
 //****************************************************************************
 #include <cmath>
 #include <string>
+#include <omp.h>
 #include "optimizer.h"
 using namespace std;
 
 const double TINY = 1e-25;           // a gradient this small counts as zero
 const int RESTART_EVERY = 20;        // iterations between restarts of CG
-const double MIN_IMPROVEMENT = 1e-4; // a smaller drop counts as stalled
+const double MIN_IMPROVEMENT = 0.01; // a smaller drop counts as stalled
 const int PATIENCE = 5;              // stalled iterations allowed in a row
 
 // The Armijo rule: a step is accepted only if the loss goes down by at least
@@ -61,19 +62,21 @@ bool runGradientStep(Gpu &gpu, const Settings &settings, int method,
 //                         CONJUGATE_GRADIENT
 //             residuals - filled with the RMS before the first iteration and
 //                         after each iteration
+//             seconds   - filled with the time when each RMS was reached
 //
-// Pre:  The boundaries on the GPU are set for this time step. residuals has
-//       room for settings.maxIterations + 1 values.
+// Pre:  The boundaries on the GPU are set for this time step. residuals and
+//       seconds have room for settings.maxIterations + 1 values.
 //
 // Post: The improved flow is on the GPU. Returns what the optimizer did.
 //       Ends the program if the loss is not a real number.
 //****************************************************************************
 Result optimize(Gpu &gpu, const Settings &settings, int method,
-                double residuals[]){
-    Result result = {0, 0.0, 0.0, 0.0};
+                double residuals[], double seconds[]){
+    Result result = {0, 0.0, 0.0, 0.0, 0.0, STOP_LIMIT};
     SearchState state = {0.0, settings.learningRate};
     int fluidCells = gpu.getFluidCells();
     int stallCount = 0;
+    double startTime = omp_get_wtime();
     double loss = gpu.findLoss();
     double oldLoss = 0.0;
     double rms = 0.0;
@@ -83,6 +86,7 @@ Result optimize(Gpu &gpu, const Settings &settings, int method,
     rms = findRms(loss, fluidCells);
     result.initialRms = rms;
     residuals[0] = rms;
+    seconds[0] = omp_get_wtime() - startTime;
 
     while(result.iterations < settings.maxIterations
           && rms > settings.tolerance && isImproving){
@@ -100,10 +104,11 @@ Result optimize(Gpu &gpu, const Settings &settings, int method,
         checkNumber(loss, "Loss");
         rms = findRms(loss, fluidCells);
         residuals[result.iterations] = rms;
+        seconds[result.iterations] = omp_get_wtime() - startTime;
 
-        // Coordinate descent can keep improving by a tiny amount without
-        // ever reaching the tolerance, so stop after a few stalls in a row.
-        if(method == COORDINATE_DESCENT && isImproving){
+        // An optimizer can keep improving by a tiny amount without ever
+        // reaching the tolerance, so stop after a few stalls in a row.
+        if(isImproving){
             if((oldLoss - loss) / oldLoss < MIN_IMPROVEMENT){
                 stallCount++;
             }
@@ -114,7 +119,18 @@ Result optimize(Gpu &gpu, const Settings &settings, int method,
         }
     }
 
+    if(rms <= settings.tolerance){
+        result.stopReason = STOP_TOLERANCE;
+    }
+    else if(stallCount >= PATIENCE){
+        result.stopReason = STOP_STALLED;
+    }
+    else if(!isImproving){
+        result.stopReason = STOP_NO_STEP;
+    }
+
     result.finalRms = rms;
+    result.seconds = seconds[result.iterations];
     result.loss = loss;
     return result;
 }// end optimize

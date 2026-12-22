@@ -58,32 +58,43 @@ aircraft, but it lets the air react during a short simulation.
 
 SETTINGS (constants at the top of main.cpp)
     GRID_SCALE = 1;                1, 2 or 4 (uses geometry_*_x2/_x4.txt)
-    COORDINATE_ITERATIONS = 10;    iterations in each time step for
-    GRADIENT_ITERATIONS = 20;      each optimization method
-    CONJUGATE_ITERATIONS = 20;
+    COORDINATE_ITERATIONS = 100;   the most iterations in each time step
+    GRADIENT_ITERATIONS = 100;     for each optimization method
+    CONJUGATE_ITERATIONS = 100;
     LEARNING_RATE = 0.1;
     TOLERANCE = 1e-5;
-    COMPARE_LEARNING_RATES = false;
+    COMPARE_LEARNING_RATES = true; uses 0.1, 0.01 and 1.0
     WATER_... and AIRFOIL_...      speeds, times and number of time steps
-This runs 2 geometries x 2 inputs x 3 optimizers = 12 simulations.
-If COMPARE_LEARNING_RATES is true: 36 simulations.
+This runs 2 geometries x 2 inputs x 3 optimizers x 3 learning rates = 36
+simulations. If COMPARE_LEARNING_RATES is false: 12 simulations.
 A finer grid gets more time steps automatically. If the Courant number (CFL)
 is above 0.5, the program stops before the first simulation. Increase
 WATER_INTERVALS or AIRFOIL_INTERVALS.
-The iteration limits are small so the first runs are quick. If the check of
-the last RMS prints FAIL, the optimizer ran out of iterations.
+The three iteration limits are the same, so the comparison is fair. An
+optimizer stops sooner for one of these reasons:
+    tolerance   the RMS reached TOLERANCE
+    stalled     the loss dropped by less than 1% in 5 iterations in a row
+                (MIN_IMPROVEMENT and PATIENCE in optimizer.cpp)
+    no_step     no step size lowered the loss
+    limit       it ran out of iterations
+If the check of the last RMS prints FAIL, look at the stop reasons.
 
 OUTPUT (results folder)
-summary.csv         one row per finished simulation
+summary.csv         one row per finished simulation, with the number of time
+                    steps for each stop reason
 speed_*.csv         each step's inlet speed, RMS, iterations, run time,
                     inlet flow, outlet flow and pressure
-convergence_*.csv   RMS after each optimizer iteration
-history_*.csv       one row per time step
+convergence_*.csv   RMS and optimizer time after each iteration
+history_*.csv       one row per time step, with the stop reason
 flow_*.csv          final velocity and pressure of every cell
 File names are geometry_input_method_lr_rate, for example
 flow_water_pipe_ramp_gradient_descent_lr_0.100000.csv
 Files from older versions have no step or ramp in the name. Move them out of
 the results folder, or they will show up in the new plots.
+To compare the optimizers: python compare_optimizers.py
+It makes comparison.csv, and the compare_iterations_*.png and
+compare_time_*.png plots. The optimizer time leaves out the starting guess and
+saving files.
 To plot: python plot_results.py
 The pressure_*.png plots show how each case reacts to the step or ramp. The
 pressure is the average next to the pipe inlet, or the highest pressure on the
@@ -190,3 +201,10 @@ Before, about 80% of the new inlet flow never reached the outlets.
 - Every time step starts from a flow that conserves mass. The optimizers
   alone need far too many iterations to push the new flow through the pipe.
 - RMS values can not be compared with older results.
+
+OPTIMIZER COMPARISON
+- All three methods have the same iteration limit and the same stall check.
+  Before, only coordinate descent stopped when it stalled.
+- The program saves why each time step stopped and the time of every
+  iteration.
+- compare_optimizers.py is new.
