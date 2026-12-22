@@ -1,15 +1,12 @@
-/*
-    File:     gpuSetup.cpp
-    Author:   Tim Hess
-    Class:    EE 5239 - Final Project
-    Date:     12/21/2026
-
-    Purpose:  Gpu member functions that set things up: find the GPU,
-              compile the seven kernel files, make the GPU arrays,
-              copy the flow to and from the GPU, and set the kernel
-              arguments.
-*/
-
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - gpuSetup.cpp
+//
+// Purpose: The Gpu methods that find the GPU, compile the kernels, make the
+//          buffers, move data and set the kernel arguments.
+//****************************************************************************
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -20,187 +17,80 @@ using namespace std;
 #pragma comment(lib, "OpenCL.lib")
 #endif
 
+const int NAME_LENGTH = 256;        // longest device name
+
+// The kernel files are joined in this order. physics.cl must be first and
+// gradients.cl must be before coordinates.cl, because the later files use
+// functions from the earlier ones.
 const int KERNEL_FILE_COUNT = 7;
+const string KERNEL_FILES[KERNEL_FILE_COUNT] = {
+    "kernels/physics.cl",
+    "kernels/residuals.cl",
+    "kernels/gradients.cl",
+    "kernels/vectors.cl",
+    "kernels/reductions.cl",
+    "kernels/coordinates.cl",
+    "kernels/boundaries.cl"
+};
 
-// ------------------------------------------------------------------
-//  Small helper functions
-// ------------------------------------------------------------------
-
-/*
-    check: stops the program if an OpenCL call failed.
-    Precondition:  error is the value an OpenCL function returned
-    Postcondition: nothing happens if error is CL_SUCCESS
-*/
-void Gpu::check(cl_int error, const string& task){
-    if(error != CL_SUCCESS){
-        stopWithError(task + " (OpenCL error " + to_string(error) + ")");
-    }
-}
-
-/*
-    makeBuffer: makes an array of the given size in GPU memory.
-    Postcondition: returns the new GPU array
-*/
-cl_mem Gpu::makeBuffer(size_t bytes){
-    cl_int error = CL_SUCCESS;
-    cl_mem buffer;
-
-    buffer = clCreateBuffer(context, CL_MEM_READ_WRITE, bytes, NULL,
-                            &error);
-    check(error, "Allocate GPU memory");
-    return buffer;
-}
-
-/*
-    copyToGpu / copyFromGpu / copyOnGpu: move data around.
-    CL_TRUE means "wait until the copy is finished".
-*/
-void Gpu::copyToGpu(cl_mem buffer, size_t bytes, const void* data,
-                    const string& task){
-    check(clEnqueueWriteBuffer(queue, buffer, CL_TRUE, 0, bytes, data,
-                               0, NULL, NULL), task);
-}
-
-void Gpu::copyFromGpu(cl_mem buffer, size_t bytes, void* data,
-                      const string& task){
-    check(clEnqueueReadBuffer(queue, buffer, CL_TRUE, 0, bytes, data,
-                              0, NULL, NULL), task);
-}
-
-void Gpu::copyOnGpu(cl_mem from, cl_mem to, size_t bytes,
-                    const string& task){
-    check(clEnqueueCopyBuffer(queue, from, to, 0, 0, bytes,
-                              0, NULL, NULL), task);
-}
-
-/*
-    makeKernel: gets one kernel out of the compiled program.
-    Precondition:  start() already compiled the program
-    Postcondition: returns the kernel called kernelName
-*/
-cl_kernel Gpu::makeKernel(const string& kernelName){
-    cl_int error = CL_SUCCESS;
-    cl_kernel kernel;
-
-    kernel = clCreateKernel(program, kernelName.c_str(), &error);
-    check(error, "Create kernel " + kernelName);
-    return kernel;
-}
-
-/*
-    releaseBuffer / releaseKernel: free one GPU object.
-    The object is passed by reference so it can be set back to NULL.
-*/
-void Gpu::releaseBuffer(cl_mem& buffer){
-    if(buffer != NULL){
-        clReleaseMemObject(buffer);
-        buffer = NULL;
-    }
-}
-
-void Gpu::releaseKernel(cl_kernel& kernel){
-    if(kernel != NULL){
-        clReleaseKernel(kernel);
-        kernel = NULL;
-    }
-}
-
-// Frees every GPU array. Called before each new simulation.
-void Gpu::releaseBuffers(){
-    releaseBuffer(cell);
-    releaseBuffer(u);
-    releaseBuffer(v);
-    releaseBuffer(p);
-    releaseBuffer(oldU);
-    releaseBuffer(oldV);
-    releaseBuffer(trialU);
-    releaseBuffer(trialV);
-    releaseBuffer(trialP);
-    releaseBuffer(lossValues);
-    releaseBuffer(gradientValues);
-    releaseBuffer(direction);
-    releaseBuffer(oldDirection);
-    releaseBuffer(oldGradient);
-    releaseBuffer(sumsA);
-    releaseBuffer(sumsB);
-}
-
-/*
-    setBufferArg / setIntArg / setDoubleArg: give a kernel one argument.
-    number is the position of the argument in the kernel, starting at 0.
-*/
-void Gpu::setBufferArg(cl_kernel kernel, int number, cl_mem buffer){
-    check(clSetKernelArg(kernel, number, sizeof(cl_mem), &buffer),
-          "Set GPU buffer argument");
-}
-
-void Gpu::setIntArg(cl_kernel kernel, int number, int value){
-    check(clSetKernelArg(kernel, number, sizeof(int), &value),
-          "Set GPU integer argument");
-}
-
-void Gpu::setDoubleArg(cl_kernel kernel, int number, double value){
-    check(clSetKernelArg(kernel, number, sizeof(double), &value),
-          "Set GPU double argument");
-}
-
-/*
-    runKernel: runs a kernel with workItems copies running in parallel.
-    Each copy gets its own number from get_global_id(0) in the .cl file.
-*/
-void Gpu::runKernel(cl_kernel kernel, int workItems){
-    size_t work = workItems;
-
-    check(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &work, NULL,
-                                 0, NULL, NULL), "Run GPU kernel");
-}
-
-// ------------------------------------------------------------------
-//  Start and stop
-// ------------------------------------------------------------------
-
-// The constructor sets every OpenCL object to NULL ("nothing yet").
+//****************************************************************************
+// Purpose: Make a Gpu that is not started yet.
+//
+// Parameters: None
+//
+// Pre:  None
+//
+// Post: Every OpenCL object is nullptr and every number is 0.
+//****************************************************************************
 Gpu::Gpu(){
-    device = NULL;
-    context = NULL;
-    queue = NULL;
-    program = NULL;
+    device = nullptr;
+    context = nullptr;
+    queue = nullptr;
+    program = nullptr;
 
-    lossKernel = NULL;
-    gradientKernel = NULL;
-    directionKernel = NULL;
-    trialKernel = NULL;
-    sumKernel = NULL;
-    dotKernel = NULL;
-    coordinateKernel = NULL;
-    boundaryKernel = NULL;
+    lossKernel = nullptr;
+    gradientKernel = nullptr;
+    directionKernel = nullptr;
+    trialKernel = nullptr;
+    sumKernel = nullptr;
+    multiplyKernel = nullptr;
+    coordinateKernel = nullptr;
+    boundaryKernel = nullptr;
 
-    cell = NULL;
-    u = NULL;
-    v = NULL;
-    p = NULL;
-    oldU = NULL;
-    oldV = NULL;
-    trialU = NULL;
-    trialV = NULL;
-    trialP = NULL;
-    lossValues = NULL;
-    gradientValues = NULL;
-    direction = NULL;
-    oldDirection = NULL;
-    oldGradient = NULL;
-    sumsA = NULL;
-    sumsB = NULL;
+    cells = nullptr;
+    u = nullptr;
+    v = nullptr;
+    p = nullptr;
+    oldU = nullptr;
+    oldV = nullptr;
+    trialU = nullptr;
+    trialV = nullptr;
+    trialP = nullptr;
+    lossValues = nullptr;
+    gradient = nullptr;
+    oldGradient = nullptr;
+    direction = nullptr;
+    oldDirection = nullptr;
+    sumsA = nullptr;
+    sumsB = nullptr;
 
     nx = 0;
     ny = 0;
     count = 0;
-    variables = 0;
+    valueCount = 0;
     fluidCells = 0;
-    currentSpeed = 0;
-}
+    currentSpeed = 0.0;
+}// end constructor
 
-// The destructor frees everything on the GPU when the program ends.
+//****************************************************************************
+// Purpose: Release everything on the GPU.
+//
+// Parameters: None
+//
+// Pre:  None
+//
+// Post: The buffers, kernels and OpenCL objects are released.
+//****************************************************************************
 Gpu::~Gpu(){
     releaseBuffers();
 
@@ -209,224 +99,391 @@ Gpu::~Gpu(){
     releaseKernel(directionKernel);
     releaseKernel(trialKernel);
     releaseKernel(sumKernel);
-    releaseKernel(dotKernel);
+    releaseKernel(multiplyKernel);
     releaseKernel(coordinateKernel);
     releaseKernel(boundaryKernel);
 
-    if(program != NULL){
+    if(program != nullptr){
         clReleaseProgram(program);
     }
-    if(queue != NULL){
+    if(queue != nullptr){
         clReleaseCommandQueue(queue);
     }
-    if(context != NULL){
+    if(context != nullptr){
         clReleaseContext(context);
     }
-}
+}// end destructor
 
-/*
-    findDevice: looks at every device of one type on every platform and
-    keeps the one with the most memory.
-    Precondition:  platforms holds platformCount OpenCL platforms;
-                   type is CL_DEVICE_TYPE_GPU or CL_DEVICE_TYPE_ALL
-    Postcondition: device is the device with the most memory, or stays
-                   NULL if there is no device of this type
-*/
-void Gpu::findDevice(cl_platform_id* platforms, int platformCount,
-                     cl_device_type type){
-    cl_uint deviceCount;
-    cl_device_id* devices;
-    cl_ulong memory;
-    cl_ulong mostMemory = 0;
-    cl_int error;
-    char name[256] = "";
-
-    for(int pl = 0; pl < platformCount; pl++){
-        deviceCount = 0;
-        error = clGetDeviceIDs(platforms[pl], type, 0, NULL, &deviceCount);
-
-        // Skip a platform that has no device of this type.
-        if(error == CL_SUCCESS && deviceCount > 0){
-            devices = new cl_device_id[deviceCount];
-            check(clGetDeviceIDs(platforms[pl], type, deviceCount,
-                                 devices, NULL), "List devices");
-
-            for(int d = 0; d < (int)deviceCount; d++){
-                memory = 0;
-                clGetDeviceInfo(devices[d], CL_DEVICE_NAME, sizeof(name),
-                                name, NULL);
-                clGetDeviceInfo(devices[d], CL_DEVICE_GLOBAL_MEM_SIZE,
-                                sizeof(memory), &memory, NULL);
-                cout << "Available device: " << name << endl;
-
-                if(device == NULL || memory > mostMemory){
-                    device = devices[d];
-                    mostMemory = memory;
-                }
-            }
-            delete [] devices;
-        }
-    }
-}
-
-/*
-    start: picks the GPU with the most memory and compiles the kernels.
-    Precondition:  the program is run from the project folder, so that
-                   the kernels folder can be found
-    Postcondition: all eight kernels are ready to run
-*/
+//****************************************************************************
+// Purpose: Get the GPU ready to run kernels.
+//
+// Parameters: None
+//
+// Pre:  The program runs from the project folder, so it can find kernels/.
+//
+// Post: Every kernel is compiled. Ends the program if something failed.
+//****************************************************************************
 void Gpu::start(){
-    cl_uint platformCount = 0;
-    cl_platform_id* platforms;
-    cl_device_fp_config doubleSupport = 0;
-    cl_int error = CL_SUCCESS;
-    char name[256] = "";
-    string files[KERNEL_FILE_COUNT] = {
-        "kernels/physics.cl",          // must be first: has cellLoss()
-        "kernels/residuals.cl",
-        "kernels/gradients.cl",
-        "kernels/vectors.cl",
-        "kernels/reductions.cl",
-        "kernels/coordinates.cl",
-        "kernels/boundaries.cl"
-    };
-    string source;
-    string line;
-    ifstream infile;
-    const char* sourceText;
-    size_t sourceLength;
-    size_t logLength = 0;
-    char* buildLog;
+    selectDevice();
+    checkDoubleSupport();
+    makeQueue();
+    buildProgram(readKernelFiles());
+    makeKernels();
+    cout << "All OpenCL files compiled successfully." << endl;
+}// end start
 
-    // Step 1: list every OpenCL platform (AMD, NVIDIA, Intel, ...).
-    check(clGetPlatformIDs(0, NULL, &platformCount),
-          "Find OpenCL platforms");
-    if(platformCount == 0){
-        stopWithError("No OpenCL platforms found");
+//****************************************************************************
+// Purpose: Check the error code that every OpenCL function gives back.
+//
+// Parameters: error - the error code
+//             task  - what the program was doing, for the message
+//
+// Pre:  None
+//
+// Post: Ends the program if the code is not CL_SUCCESS.
+//****************************************************************************
+void Gpu::check(cl_int error, const string &task){
+    if(error != CL_SUCCESS){
+        stopWithError(task + " (OpenCL error " + to_string(error) + ")");
     }
-    platforms = new cl_platform_id[platformCount];
-    check(clGetPlatformIDs(platformCount, platforms, NULL),
-          "List OpenCL platforms");
+}// end check
 
-    // Step 2: look at every GPU and keep the one with the most memory.
-    // If there is no GPU, look at every OpenCL device instead (for
-    // example a CPU OpenCL driver). That is much slower, but it lets the
-    // program be tested on a computer without a GPU.
-    findDevice(platforms, platformCount, CL_DEVICE_TYPE_GPU);
-    if(device == NULL){
-        cout << "No OpenCL GPU found. Looking for any OpenCL device."
-             << endl;
-        findDevice(platforms, platformCount, CL_DEVICE_TYPE_ALL);
+//****************************************************************************
+// Purpose: Choose the device that runs the kernels.
+//
+// Parameters: None
+//
+// Pre:  None
+//
+// Post: device is the GPU with the most memory. If there is no GPU, it is
+//       any other OpenCL device. Ends the program if there is none.
+//****************************************************************************
+void Gpu::selectDevice(){
+    char name[NAME_LENGTH] = "";    // OpenCL needs a char array
+
+    findDevice(CL_DEVICE_TYPE_GPU);
+    if(device == nullptr){
+        cout << "No GPU found. Looking for any OpenCL device." << endl;
+        findDevice(CL_DEVICE_TYPE_ALL);
     }
-    delete [] platforms;
-
-    if(device == NULL){
+    if(device == nullptr){
         stopWithError("No OpenCL device found");
     }
-    clGetDeviceInfo(device, CL_DEVICE_NAME, sizeof(name), name, NULL);
-    cout << "Selected device: " << name << endl;
 
-    // The kernels use double, so the GPU must support it.
-    clGetDeviceInfo(device, CL_DEVICE_DOUBLE_FP_CONFIG,
-                    sizeof(doubleSupport), &doubleSupport, NULL);
-    if(doubleSupport == 0){
-        stopWithError("GPU does not support double precision");
+    check(clGetDeviceInfo(device, CL_DEVICE_NAME, sizeof(name), name,
+                          nullptr), "Read device name");
+    cout << "Selected device: " << name << endl;
+}// end selectDevice
+
+//****************************************************************************
+// Purpose: Search every OpenCL platform (AMD, NVIDIA, Intel) for the device
+//          with the most memory.
+//
+// Parameters: type - CL_DEVICE_TYPE_GPU or CL_DEVICE_TYPE_ALL
+//
+// Pre:  None
+//
+// Post: device is set, or is still nullptr if no device was found.
+//****************************************************************************
+void Gpu::findDevice(cl_device_type type){
+    cl_uint platformCount = 0;
+    cl_platform_id *platforms = nullptr;
+    cl_ulong mostMemory = 0;
+
+    check(clGetPlatformIDs(0, nullptr, &platformCount),
+          "Find OpenCL platforms");
+    platforms = new cl_platform_id[platformCount];
+    check(clGetPlatformIDs(platformCount, platforms, nullptr),
+          "List OpenCL platforms");
+
+    for(cl_uint k = 0; k < platformCount; k++){
+        searchPlatform(platforms[k], type, mostMemory);
     }
 
-    // Step 3: a context and a queue. Work is sent to the GPU in the queue.
-    context = clCreateContext(NULL, 1, &device, NULL, NULL, &error);
+    delete [] platforms;
+}// end findDevice
+
+//****************************************************************************
+// Purpose: Search one OpenCL platform for a device with more memory.
+//
+// Parameters: platform   - the platform to search
+//             type       - CL_DEVICE_TYPE_GPU or CL_DEVICE_TYPE_ALL
+//             mostMemory - memory of the best device so far, in bytes
+//
+// Pre:  None
+//
+// Post: device and mostMemory are updated if a better device was found.
+//****************************************************************************
+void Gpu::searchPlatform(cl_platform_id platform, cl_device_type type,
+                         cl_ulong &mostMemory){
+    cl_uint deviceCount = 0;
+    cl_device_id *devices = nullptr;
+    cl_ulong memory = 0;
+    cl_int error = clGetDeviceIDs(platform, type, 0, nullptr, &deviceCount);
+
+    // An error here only means that this platform has no such device.
+    if(error == CL_SUCCESS && deviceCount > 0){
+        devices = new cl_device_id[deviceCount];
+        check(clGetDeviceIDs(platform, type, deviceCount, devices, nullptr),
+              "List devices");
+
+        for(cl_uint k = 0; k < deviceCount; k++){
+            check(clGetDeviceInfo(devices[k], CL_DEVICE_GLOBAL_MEM_SIZE,
+                                  sizeof(memory), &memory, nullptr),
+                  "Read device memory");
+            if(device == nullptr || memory > mostMemory){
+                device = devices[k];
+                mostMemory = memory;
+            }
+        }
+
+        delete [] devices;
+    }
+}// end searchPlatform
+
+//****************************************************************************
+// Purpose: Check that the device can use double, because the kernels do.
+//
+// Parameters: None
+//
+// Pre:  selectDevice was called.
+//
+// Post: Ends the program if the device can not use double.
+//****************************************************************************
+void Gpu::checkDoubleSupport(){
+    cl_device_fp_config support = 0;
+
+    clGetDeviceInfo(device, CL_DEVICE_DOUBLE_FP_CONFIG, sizeof(support),
+                    &support, nullptr);
+    if(support == 0){
+        stopWithError("The GPU does not support double precision");
+    }
+}// end checkDoubleSupport
+
+//****************************************************************************
+// Purpose: Make the queue that sends work to the device.
+//
+// Parameters: None
+//
+// Pre:  selectDevice was called.
+//
+// Post: context and queue are set.
+//****************************************************************************
+void Gpu::makeQueue(){
+    cl_int error = CL_SUCCESS;
+
+    context = clCreateContext(nullptr, 1, &device, nullptr, nullptr, &error);
     check(error, "Create GPU context");
+
     queue = clCreateCommandQueue(context, device, 0, &error);
     check(error, "Create GPU queue");
+}// end makeQueue
 
-    // Step 4: read all seven .cl files into one string.
-    for(int f = 0; f < KERNEL_FILE_COUNT; f++){
-        infile.open(files[f]);
+//****************************************************************************
+// Purpose: Read all of the kernel files.
+//
+// Parameters: None
+//
+// Pre:  The program runs from the project folder.
+//
+// Post: Returns the text of every file, joined together. Ends the program if
+//       a file can not be opened.
+//****************************************************************************
+string Gpu::readKernelFiles(){
+    ifstream infile;
+    string source = "";
+    string line = "";
+
+    for(int k = 0; k < KERNEL_FILE_COUNT; k++){
+        infile.open(KERNEL_FILES[k]);
         if(!infile){
-            stopWithError("Cannot open " + files[f]
-                          + ". Run from the project directory.");
+            stopWithError("Cannot open " + KERNEL_FILES[k]
+                          + ". Run from the project folder.");
         }
         while(getline(infile, line)){
             source += line + "\n";
         }
-        source += "\n";
         infile.close();
-        infile.clear();
-        cout << "Loaded " << files[f] << endl;
+        infile.clear();             // forget the end of the last file
     }
 
-    // Step 5: compile the kernel code for this GPU.
-    sourceText = source.c_str();
-    sourceLength = source.size();
-    program = clCreateProgramWithSource(context, 1, &sourceText,
-                                        &sourceLength, &error);
+    return source;
+}// end readKernelFiles
+
+//****************************************************************************
+// Purpose: Compile the kernels for the device.
+//
+// Parameters: source - the text of the kernel files
+//
+// Pre:  makeQueue was called.
+//
+// Post: program is set. If there is a mistake in a kernel file, prints the
+//       compiler message and ends the program.
+//****************************************************************************
+void Gpu::buildProgram(const string &source){
+    const char *text = source.c_str();
+    size_t length = source.size();
+    cl_int error = CL_SUCCESS;
+
+    program = clCreateProgramWithSource(context, 1, &text, &length, &error);
     check(error, "Create OpenCL program");
 
-    error = clBuildProgram(program, 1, &device, NULL, NULL, NULL);
+    error = clBuildProgram(program, 1, &device, nullptr, nullptr, nullptr);
     if(error != CL_SUCCESS){
-        // Print the compiler's message so the .cl mistake can be found.
-        clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, 0,
-                              NULL, &logLength);
-        buildLog = new char[logLength + 1];
-        clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG,
-                              logLength, buildLog, NULL);
-        buildLog[logLength] = '\0';
-        cerr << "OpenCL compiler error:\n" << buildLog << endl;
-        delete [] buildLog;
-        check(error, "Compile OpenCL kernels");
+        printBuildLog();
     }
+    check(error, "Compile OpenCL kernels");
+}// end buildProgram
 
-    // Step 6: get each kernel by its name in the .cl files.
-    lossKernel = makeKernel("residualLoss");
-    gradientKernel = makeKernel("residualGradient");
+//****************************************************************************
+// Purpose: Print the messages from the kernel compiler.
+//
+// Parameters: None
+//
+// Pre:  program is set.
+//
+// Post: The messages are printed.
+//****************************************************************************
+void Gpu::printBuildLog(){
+    size_t length = 0;
+    char *log = nullptr;            // OpenCL needs a char array
+
+    clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, 0, nullptr,
+                          &length);
+    log = new char[length + 1];
+    clGetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, length, log,
+                          nullptr);
+    log[length] = '\0';
+
+    cout << "OpenCL compiler messages:\n" << log << endl;
+    delete [] log;
+}// end printBuildLog
+
+//****************************************************************************
+// Purpose: Get one kernel from the compiled program.
+//
+// Parameters: name - the name of the kernel in the .cl file
+//
+// Pre:  buildProgram was called.
+//
+// Post: Returns the kernel.
+//****************************************************************************
+cl_kernel Gpu::makeKernel(const string &name){
+    cl_int error = CL_SUCCESS;
+    cl_kernel kernel = clCreateKernel(program, name.c_str(), &error);
+
+    check(error, "Create kernel " + name);
+    return kernel;
+}// end makeKernel
+
+//****************************************************************************
+// Purpose: Get every kernel from the compiled program.
+//
+// Parameters: None
+//
+// Pre:  buildProgram was called.
+//
+// Post: Every kernel is set.
+//****************************************************************************
+void Gpu::makeKernels(){
+    lossKernel = makeKernel("findLosses");
+    gradientKernel = makeKernel("findGradient");
     directionKernel = makeKernel("makeDirection");
-    trialKernel = makeKernel("trialFlow");
+    trialKernel = makeKernel("makeTrial");
     sumKernel = makeKernel("sumBlocks");
-    dotKernel = makeKernel("dotBlocks");
-    coordinateKernel = makeKernel("coordinateSweep");
+    multiplyKernel = makeKernel("multiplyBlocks");
+    coordinateKernel = makeKernel("sweepCoordinates");
     boundaryKernel = makeKernel("updateBoundaries");
+}// end makeKernels
 
-    cout << "All 7 OpenCL files compiled successfully." << endl;
-}
+//****************************************************************************
+// Purpose: Release one kernel.
+//
+// Parameters: kernel - the kernel to release
+//
+// Pre:  None
+//
+// Post: kernel is nullptr.
+//****************************************************************************
+void Gpu::releaseKernel(cl_kernel &kernel){
+    if(kernel != nullptr){
+        clReleaseKernel(kernel);
+        kernel = nullptr;
+    }
+}// end releaseKernel
 
-// ------------------------------------------------------------------
-//  One simulation
-// ------------------------------------------------------------------
+//****************************************************************************
+// Purpose: Get the GPU ready for a new simulation.
+//
+// Parameters: flow     - the starting flow
+//             settings - the simulation
+//
+// Pre:  start was called.
+//
+// Post: The starting flow is on the GPU and the kernel arguments are set.
+//****************************************************************************
+void Gpu::loadFlow(const Flow &flow, const Settings &settings){
+    double pressureScale = 0.0;
 
-/*
-    loadFlow: gets the GPU ready for a new simulation.
-    Precondition:  start() was called; flow is the starting flow
-    Postcondition: the GPU arrays hold the starting flow, and every
-                   kernel argument that stays the same is set
-*/
-void Gpu::loadFlow(const Flow& flow, const Settings& newSettings){
-    size_t cellBytes;
-    size_t variableBytes;
-    int groups;
-    int external;
-    double pressureScale;
-    double* zeros;
+    nx = flow.getNx();
+    ny = flow.getNy();
+    count = flow.getCount();
+    valueCount = VALUES_PER_CELL * count;
+    fluidCells = flow.countCells(FLUID);
+    currentSpeed = settings.startSpeed;
 
-    releaseBuffers();             // free the arrays of the last simulation
-
-    nx = flow.nx;
-    ny = flow.ny;
-    count = nx * ny;
-    variables = 3 * count;
-    fluidCells = flow.fluidCells;
-    settings = newSettings;
-    currentSpeed = settings.initialSpeed;
-
-    cellBytes = count * sizeof(double);
-    variableBytes = variables * sizeof(double);
-    groups = (variables + BLOCK_SIZE - 1) / BLOCK_SIZE;
-
-    // Pressure is scaled so it is about the same size as the velocities.
-    pressureScale = settings.density * settings.dx * settings.inletSpeed
+    // The normal size of a pressure. Dividing by it makes the pressures
+    // about as large as the velocities for the optimizer.
+    pressureScale = settings.density * settings.dx * settings.endSpeed
                     / settings.dt;
 
-    // Step 1: make the GPU arrays (once per simulation, not per step).
-    cell = makeBuffer(count * sizeof(int));
+    releaseBuffers();               // from the last simulation
+    makeBuffers();
+    uploadFlow(flow);
+    clearBuffer(oldDirection, valueCount);
+    clearBuffer(oldGradient, valueCount);
+
+    setLossArgs(settings);
+    setGradientArgs(settings, pressureScale);
+    setDirectionArgs();
+    setTrialArgs(settings, pressureScale);
+    setCoordinateArgs(settings, pressureScale);
+    setBoundaryArgs(settings.isAirfoil);
+}// end loadFlow
+
+//****************************************************************************
+// Purpose: Make one array in GPU memory.
+//
+// Parameters: bytes - size of the array in bytes
+//
+// Pre:  bytes > 0
+//
+// Post: Returns the buffer.
+//****************************************************************************
+cl_mem Gpu::makeBuffer(size_t bytes){
+    cl_int error = CL_SUCCESS;
+    cl_mem buffer = clCreateBuffer(context, CL_MEM_READ_WRITE, bytes,
+                                   nullptr, &error);
+
+    check(error, "Make GPU buffer");
+    return buffer;
+}// end makeBuffer
+
+//****************************************************************************
+// Purpose: Make every buffer that a simulation needs.
+//
+// Parameters: None
+//
+// Pre:  count and valueCount are set, and the old buffers were released.
+//
+// Post: Every buffer is set, but holds no values yet.
+//****************************************************************************
+void Gpu::makeBuffers(){
+    size_t cellBytes = count * sizeof(double);
+    size_t valueBytes = valueCount * sizeof(double);
+    size_t sumBytes = countBlocks(valueCount) * sizeof(double);
+
+    cells = makeBuffer(count * sizeof(int));
     u = makeBuffer(cellBytes);
     v = makeBuffer(cellBytes);
     p = makeBuffer(cellBytes);
@@ -436,164 +493,422 @@ void Gpu::loadFlow(const Flow& flow, const Settings& newSettings){
     trialV = makeBuffer(cellBytes);
     trialP = makeBuffer(cellBytes);
     lossValues = makeBuffer(cellBytes);
-    gradientValues = makeBuffer(variableBytes);
-    direction = makeBuffer(variableBytes);
-    oldDirection = makeBuffer(variableBytes);
-    oldGradient = makeBuffer(variableBytes);
-    sumsA = makeBuffer(groups * sizeof(double));
-    sumsB = makeBuffer(groups * sizeof(double));
 
-    // Step 2: copy the starting flow from the CPU to the GPU.
-    copyToGpu(cell, count * sizeof(int), &flow.cell[0], "Upload geometry");
-    copyToGpu(u, cellBytes, &flow.u[0], "Upload velocity u");
-    copyToGpu(v, cellBytes, &flow.v[0], "Upload velocity v");
-    copyToGpu(p, cellBytes, &flow.p[0], "Upload pressure");
+    gradient = makeBuffer(valueBytes);
+    oldGradient = makeBuffer(valueBytes);
+    direction = makeBuffer(valueBytes);
+    oldDirection = makeBuffer(valueBytes);
 
-    // The first conjugate gradient step has no old direction yet.
-    zeros = new double[variables];
-    for(int k = 0; k < variables; k++){
+    sumsA = makeBuffer(sumBytes);
+    sumsB = makeBuffer(sumBytes);
+}// end makeBuffers
+
+//****************************************************************************
+// Purpose: Release one buffer.
+//
+// Parameters: buffer - the buffer to release
+//
+// Pre:  None
+//
+// Post: buffer is nullptr.
+//****************************************************************************
+void Gpu::releaseBuffer(cl_mem &buffer){
+    if(buffer != nullptr){
+        clReleaseMemObject(buffer);
+        buffer = nullptr;
+    }
+}// end releaseBuffer
+
+//****************************************************************************
+// Purpose: Release every buffer.
+//
+// Parameters: None
+//
+// Pre:  None
+//
+// Post: Every buffer is nullptr.
+//****************************************************************************
+void Gpu::releaseBuffers(){
+    releaseBuffer(cells);
+    releaseBuffer(u);
+    releaseBuffer(v);
+    releaseBuffer(p);
+    releaseBuffer(oldU);
+    releaseBuffer(oldV);
+    releaseBuffer(trialU);
+    releaseBuffer(trialV);
+    releaseBuffer(trialP);
+    releaseBuffer(lossValues);
+    releaseBuffer(gradient);
+    releaseBuffer(oldGradient);
+    releaseBuffer(direction);
+    releaseBuffer(oldDirection);
+    releaseBuffer(sumsA);
+    releaseBuffer(sumsB);
+}// end releaseBuffers
+
+//****************************************************************************
+// Purpose: Copy an array from the CPU to the GPU.
+//
+// Parameters: buffer - where to copy to
+//             bytes  - how much to copy
+//             data   - the array on the CPU
+//
+// Pre:  Both arrays have at least this many bytes.
+//
+// Post: The copy is finished. CL_TRUE makes the CPU wait for it.
+//****************************************************************************
+void Gpu::copyToGpu(cl_mem buffer, size_t bytes, const void *data){
+    check(clEnqueueWriteBuffer(queue, buffer, CL_TRUE, 0, bytes, data, 0,
+                               nullptr, nullptr), "Copy to the GPU");
+}// end copyToGpu
+
+//****************************************************************************
+// Purpose: Copy an array from the GPU to the CPU.
+//
+// Parameters: buffer - where to copy from
+//             bytes  - how much to copy
+//             data   - the array on the CPU
+//
+// Pre:  Both arrays have at least this many bytes.
+//
+// Post: The copy is finished. CL_TRUE makes the CPU wait for it.
+//****************************************************************************
+void Gpu::copyFromGpu(cl_mem buffer, size_t bytes, void *data){
+    check(clEnqueueReadBuffer(queue, buffer, CL_TRUE, 0, bytes, data, 0,
+                              nullptr, nullptr), "Copy from the GPU");
+}// end copyFromGpu
+
+//****************************************************************************
+// Purpose: Copy one buffer to another. The CPU is not used.
+//
+// Parameters: from  - where to copy from
+//             to    - where to copy to
+//             bytes - how much to copy
+//
+// Pre:  Both buffers have at least this many bytes.
+//
+// Post: The copy is in the queue, before any work that is added later.
+//****************************************************************************
+void Gpu::copyOnGpu(cl_mem from, cl_mem to, size_t bytes){
+    check(clEnqueueCopyBuffer(queue, from, to, 0, 0, bytes, 0, nullptr,
+                              nullptr), "Copy on the GPU");
+}// end copyOnGpu
+
+//****************************************************************************
+// Purpose: Copy a flow to the GPU.
+//
+// Parameters: flow - the flow to copy
+//
+// Pre:  makeBuffers was called for a grid of this size.
+//
+// Post: The GPU has the cell types, velocities and pressures.
+//****************************************************************************
+void Gpu::uploadFlow(const Flow &flow){
+    size_t bytes = count * sizeof(double);
+
+    copyToGpu(cells, count * sizeof(int), flow.getCellArray());
+    copyToGpu(u, bytes, flow.getUArray());
+    copyToGpu(v, bytes, flow.getVArray());
+    copyToGpu(p, bytes, flow.getPArray());
+}// end uploadFlow
+
+//****************************************************************************
+// Purpose: Copy the flow back from the GPU.
+//
+// Parameters: flow - the flow to change
+//
+// Pre:  flow has the same size as the flow given to loadFlow.
+//
+// Post: flow has the velocities and pressures from the GPU.
+//****************************************************************************
+void Gpu::downloadFlow(Flow &flow){
+    size_t bytes = count * sizeof(double);
+
+    copyFromGpu(u, bytes, flow.getUArray());
+    copyFromGpu(v, bytes, flow.getVArray());
+    copyFromGpu(p, bytes, flow.getPArray());
+}// end downloadFlow
+
+//****************************************************************************
+// Purpose: Fill a buffer with zeros.
+//
+// Parameters: buffer - the buffer to fill
+//             size   - number of doubles in the buffer
+//
+// Pre:  size > 0
+//
+// Post: Every value is 0.
+//****************************************************************************
+void Gpu::clearBuffer(cl_mem buffer, int size){
+    double *zeros = new double[size];
+
+    for(int k = 0; k < size; k++){
         zeros[k] = 0.0;
     }
-    copyToGpu(oldDirection, variableBytes, zeros,
-              "Initialize search direction");
-    copyToGpu(oldGradient, variableBytes, zeros,
-              "Initialize old gradient");
+
+    copyToGpu(buffer, size * sizeof(double), zeros);
     delete [] zeros;
+}// end clearBuffer
 
-    // Step 3: set the kernel arguments that stay the same.
-    // The argument numbers match the order in each kernel's .cl file.
+//****************************************************************************
+// Purpose: Give a kernel a buffer argument.
+//
+// Parameters: kernel - the kernel
+//             number - position of the argument, starting at 0
+//             buffer - the buffer
+//
+// Pre:  The argument is a pointer in the .cl file.
+//
+// Post: The argument is set until it is changed.
+//****************************************************************************
+void Gpu::setBufferArg(cl_kernel kernel, int number, cl_mem buffer){
+    check(clSetKernelArg(kernel, number, sizeof(buffer), &buffer),
+          "Set buffer argument " + to_string(number));
+}// end setBufferArg
 
-    // residualLoss(u, v, p, oldU, oldV, cells, loss, nx, ny, dx, dt,
-    //              density, viscosity, speed, weight)
-    // Arguments 0, 1, 2 are set in lossOf() (current or trial flow).
+//****************************************************************************
+// Purpose: Give a kernel an int argument.
+//
+// Parameters: kernel - the kernel
+//             number - position of the argument, starting at 0
+//             value  - the value
+//
+// Pre:  The argument is an int in the .cl file.
+//
+// Post: The argument is set until it is changed.
+//****************************************************************************
+void Gpu::setIntArg(cl_kernel kernel, int number, int value){
+    check(clSetKernelArg(kernel, number, sizeof(value), &value),
+          "Set int argument " + to_string(number));
+}// end setIntArg
+
+//****************************************************************************
+// Purpose: Give a kernel a double argument.
+//
+// Parameters: kernel - the kernel
+//             number - position of the argument, starting at 0
+//             value  - the value
+//
+// Pre:  The argument is a double in the .cl file.
+//
+// Post: The argument is set until it is changed.
+//****************************************************************************
+void Gpu::setDoubleArg(cl_kernel kernel, int number, double value){
+    check(clSetKernelArg(kernel, number, sizeof(value), &value),
+          "Set double argument " + to_string(number));
+}// end setDoubleArg
+
+//****************************************************************************
+// Purpose: Set the 8 arguments that describe the grid and the fluid. Three
+//          kernels have them in the same order.
+//
+// Parameters: kernel   - the kernel
+//             number   - position of the first one (nx)
+//             settings - the simulation
+//
+// Pre:  nx and ny are set.
+//
+// Post: Arguments number to number + 7 are set.
+//****************************************************************************
+void Gpu::setFlowArgs(cl_kernel kernel, int number,
+                      const Settings &settings){
+    setIntArg(kernel, number, nx);
+    setIntArg(kernel, number + 1, ny);
+    setDoubleArg(kernel, number + 2, settings.dx);
+    setDoubleArg(kernel, number + 3, settings.dt);
+    setDoubleArg(kernel, number + 4, settings.density);
+    setDoubleArg(kernel, number + 5, settings.viscosity);
+    setDoubleArg(kernel, number + 6, settings.endSpeed);
+    setDoubleArg(kernel, number + 7, settings.continuityWeight);
+}// end setFlowArgs
+
+//****************************************************************************
+// Purpose: Set the arguments of findLosses in residuals.cl.
+//
+// Parameters: settings - the simulation
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Arguments 3 to 14 are set. findFlowLoss sets 0, 1 and 2.
+//****************************************************************************
+void Gpu::setLossArgs(const Settings &settings){
     setBufferArg(lossKernel, 3, oldU);
     setBufferArg(lossKernel, 4, oldV);
-    setBufferArg(lossKernel, 5, cell);
+    setBufferArg(lossKernel, 5, cells);
     setBufferArg(lossKernel, 6, lossValues);
-    setIntArg(lossKernel, 7, nx);
-    setIntArg(lossKernel, 8, ny);
-    setDoubleArg(lossKernel, 9, settings.dx);
-    setDoubleArg(lossKernel, 10, settings.dt);
-    setDoubleArg(lossKernel, 11, settings.density);
-    setDoubleArg(lossKernel, 12, settings.viscosity);
-    setDoubleArg(lossKernel, 13, settings.inletSpeed);
-    setDoubleArg(lossKernel, 14, settings.continuityWeight);
+    setFlowArgs(lossKernel, 7, settings);
+}// end setLossArgs
 
-    // residualGradient(u, v, p, oldU, oldV, cells, gradient, nx, ny, dx,
-    //                  dt, density, viscosity, speed, weight, pressureScale)
+//****************************************************************************
+// Purpose: Set the arguments of findGradient in gradients.cl.
+//
+// Parameters: settings      - the simulation
+//             pressureScale - normal size of a pressure
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Arguments 0 to 15 are set.
+//****************************************************************************
+void Gpu::setGradientArgs(const Settings &settings, double pressureScale){
     setBufferArg(gradientKernel, 0, u);
     setBufferArg(gradientKernel, 1, v);
     setBufferArg(gradientKernel, 2, p);
     setBufferArg(gradientKernel, 3, oldU);
     setBufferArg(gradientKernel, 4, oldV);
-    setBufferArg(gradientKernel, 5, cell);
-    setBufferArg(gradientKernel, 6, gradientValues);
-    setIntArg(gradientKernel, 7, nx);
-    setIntArg(gradientKernel, 8, ny);
-    setDoubleArg(gradientKernel, 9, settings.dx);
-    setDoubleArg(gradientKernel, 10, settings.dt);
-    setDoubleArg(gradientKernel, 11, settings.density);
-    setDoubleArg(gradientKernel, 12, settings.viscosity);
-    setDoubleArg(gradientKernel, 13, settings.inletSpeed);
-    setDoubleArg(gradientKernel, 14, settings.continuityWeight);
+    setBufferArg(gradientKernel, 5, cells);
+    setBufferArg(gradientKernel, 6, gradient);
+    setFlowArgs(gradientKernel, 7, settings);
     setDoubleArg(gradientKernel, 15, pressureScale);
+}// end setGradientArgs
 
-    // makeDirection(gradient, oldDirection, direction, count, beta)
-    // Argument 4 (beta) is set in makeDirection().
-    setBufferArg(directionKernel, 0, gradientValues);
+//****************************************************************************
+// Purpose: Set the arguments of makeDirection in vectors.cl.
+//
+// Parameters: None
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Arguments 0 to 3 are set. makeDirection sets 4 (beta).
+//****************************************************************************
+void Gpu::setDirectionArgs(){
+    setBufferArg(directionKernel, 0, gradient);
     setBufferArg(directionKernel, 1, oldDirection);
     setBufferArg(directionKernel, 2, direction);
-    setIntArg(directionKernel, 3, variables);
+    setIntArg(directionKernel, 3, valueCount);
+}// end setDirectionArgs
 
-    // trialFlow(u, v, p, trialU, trialV, trialP, cell, direction, count,
-    //           velocityScale, pressureScale, step)
-    // Argument 11 (step) is set in makeTrial().
+//****************************************************************************
+// Purpose: Set the arguments of makeTrial in vectors.cl.
+//
+// Parameters: settings      - the simulation
+//             pressureScale - normal size of a pressure
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Arguments 0 to 10 are set. makeTrial sets 11 (step).
+//****************************************************************************
+void Gpu::setTrialArgs(const Settings &settings, double pressureScale){
     setBufferArg(trialKernel, 0, u);
     setBufferArg(trialKernel, 1, v);
     setBufferArg(trialKernel, 2, p);
     setBufferArg(trialKernel, 3, trialU);
     setBufferArg(trialKernel, 4, trialV);
     setBufferArg(trialKernel, 5, trialP);
-    setBufferArg(trialKernel, 6, cell);
+    setBufferArg(trialKernel, 6, cells);
     setBufferArg(trialKernel, 7, direction);
     setIntArg(trialKernel, 8, count);
-    setDoubleArg(trialKernel, 9, settings.inletSpeed);
+    setDoubleArg(trialKernel, 9, settings.endSpeed);
     setDoubleArg(trialKernel, 10, pressureScale);
+}// end setTrialArgs
 
-    // coordinateSweep(u, v, p, oldU, oldV, cells, nx, ny, dx, dt, density,
-    //                 viscosity, speed, weight, pressureScale,
-    //                 learningRate, color, maxLineSearch)
-    // Argument 16 (color) is set in coordinateSweep().
+//****************************************************************************
+// Purpose: Set the arguments of sweepCoordinates in coordinates.cl.
+//
+// Parameters: settings      - the simulation
+//             pressureScale - normal size of a pressure
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Every argument is set except 15 (learningRate) and 16 (color), which
+//       sweepCoordinates sets.
+//****************************************************************************
+void Gpu::setCoordinateArgs(const Settings &settings, double pressureScale){
     setBufferArg(coordinateKernel, 0, u);
     setBufferArg(coordinateKernel, 1, v);
     setBufferArg(coordinateKernel, 2, p);
     setBufferArg(coordinateKernel, 3, oldU);
     setBufferArg(coordinateKernel, 4, oldV);
-    setBufferArg(coordinateKernel, 5, cell);
-    setIntArg(coordinateKernel, 6, nx);
-    setIntArg(coordinateKernel, 7, ny);
-    setDoubleArg(coordinateKernel, 8, settings.dx);
-    setDoubleArg(coordinateKernel, 9, settings.dt);
-    setDoubleArg(coordinateKernel, 10, settings.density);
-    setDoubleArg(coordinateKernel, 11, settings.viscosity);
-    setDoubleArg(coordinateKernel, 12, settings.inletSpeed);
-    setDoubleArg(coordinateKernel, 13, settings.continuityWeight);
+    setBufferArg(coordinateKernel, 5, cells);
+    setFlowArgs(coordinateKernel, 6, settings);
     setDoubleArg(coordinateKernel, 14, pressureScale);
-    setDoubleArg(coordinateKernel, 15, settings.learningRate);
     setIntArg(coordinateKernel, 17, settings.maxLineSearch);
+}// end setCoordinateArgs
 
-    // updateBoundaries(u, v, p, cells, nx, ny, speed, external)
-    // Argument 6 (speed) is set in setBoundarySpeed().
-    if(settings.externalFlow){
+//****************************************************************************
+// Purpose: Set the arguments of updateBoundaries in boundaries.cl.
+//
+// Parameters: isAirfoil - true for the airfoil, false for the water pipe
+//
+// Pre:  makeBuffers was called.
+//
+// Post: Every argument is set except 6 (speed), which setBoundarySpeed sets.
+//****************************************************************************
+void Gpu::setBoundaryArgs(bool isAirfoil){
+    int external = 0;               // a kernel argument can not be a bool
+
+    if(isAirfoil){
         external = 1;
     }
-    else{
-        external = 0;
-    }
+
     setBufferArg(boundaryKernel, 0, u);
     setBufferArg(boundaryKernel, 1, v);
     setBufferArg(boundaryKernel, 2, p);
-    setBufferArg(boundaryKernel, 3, cell);
+    setBufferArg(boundaryKernel, 3, cells);
     setIntArg(boundaryKernel, 4, nx);
     setIntArg(boundaryKernel, 5, ny);
     setIntArg(boundaryKernel, 7, external);
-}
+}// end setBoundaryArgs
 
-/*
-    beginTimeStep: saves the current velocity as the "old" velocity.
-    The copy happens inside GPU memory, so the CPU is not used.
-*/
+//****************************************************************************
+// Purpose: Run a kernel.
+//
+// Parameters: kernel - the kernel
+//             copies - how many copies to run at the same time. Each copy
+//                      gets its own number from get_global_id(0).
+//
+// Pre:  Every argument of the kernel is set.
+//
+// Post: The work is in the queue.
+//****************************************************************************
+void Gpu::runKernel(cl_kernel kernel, int copies){
+    size_t globalSize = copies;
+
+    check(clEnqueueNDRangeKernel(queue, kernel, 1, nullptr, &globalSize,
+                                 nullptr, 0, nullptr, nullptr),
+          "Run kernel");
+}// end runKernel
+
+//****************************************************************************
+// Purpose: Save the velocity before a new time step.
+//
+// Parameters: None
+//
+// Pre:  loadFlow was called.
+//
+// Post: The old velocity is a copy of the current velocity.
+//****************************************************************************
 void Gpu::beginTimeStep(){
     size_t bytes = count * sizeof(double);
 
-    copyOnGpu(u, oldU, bytes, "Save previous u");
-    copyOnGpu(v, oldV, bytes, "Save previous v");
-}
+    copyOnGpu(u, oldU, bytes);
+    copyOnGpu(v, oldV, bytes);
+}// end beginTimeStep
 
-/*
-    setBoundarySpeed: updates the inlet and far-field speed on the GPU.
-    Postcondition: boundary cells match the new speed
-*/
+//****************************************************************************
+// Purpose: Change the inlet speed.
+//
+// Parameters: speed - the new speed, m/s
+//
+// Pre:  loadFlow was called.
+//
+// Post: Every boundary cell on the GPU matches the new speed.
+//****************************************************************************
 void Gpu::setBoundarySpeed(double speed){
     currentSpeed = speed;
     setDoubleArg(boundaryKernel, 6, speed);
     runKernel(boundaryKernel, count);
-}
+}// end setBoundarySpeed
 
-// Refreshes the outlet values at the end of a time step.
+//****************************************************************************
+// Purpose: Update the outlets after a time step is solved.
+//
+// Parameters: None
+//
+// Pre:  setBoundarySpeed was called for this time step.
+//
+// Post: The outlets have the velocity of the fluid next to them.
+//****************************************************************************
 void Gpu::finishTimeStep(){
     setBoundarySpeed(currentSpeed);
-}
-
-/*
-    downloadFlow: copies the flow from the GPU back to the CPU.
-    Precondition:  flow is the same size as the one given to loadFlow
-    Postcondition: flow.u, flow.v and flow.p hold the GPU values
-*/
-void Gpu::downloadFlow(Flow& flow){
-    size_t bytes = count * sizeof(double);
-
-    copyFromGpu(u, bytes, &flow.u[0], "Download u");
-    copyFromGpu(v, bytes, &flow.v[0], "Download v");
-    copyFromGpu(p, bytes, &flow.p[0], "Download pressure");
-}
+}// end finishTimeStep

@@ -1,327 +1,434 @@
-/*
-    File:     optimizer.cpp
-    Author:   Tim Hess
-    Class:    EE 5239 - Final Project
-    Date:     12/21/2026
-
-    Purpose:  The three optimization methods. Each time step of the
-              simulation is one optimization problem: change u, v and p
-              until the loss (the Navier-Stokes residuals) is small.
-                  - coordinate descent
-                  - gradient descent
-                  - nonlinear conjugate gradient
-              All three use the Armijo rule to accept a step.
-*/
-
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - optimizer.cpp
+//
+// Purpose: The three optimization methods: coordinate descent, gradient
+//          descent and nonlinear conjugate gradient. Each time step is one
+//          optimization problem: change u, v and p until the loss (the
+//          Navier-Stokes residuals) is small.
+//****************************************************************************
 #include <cmath>
+#include <string>
 #include "optimizer.h"
 using namespace std;
 
 const double TINY = 1e-25;           // a gradient this small counts as zero
-const int RESTART_EVERY = 20;        // conjugate gradient restarts this often
-const double MIN_IMPROVEMENT = 1e-4; // 0.01% drop in loss counts as stuck
-const int PATIENCE = 5;              // stuck iterations in a row allowed
+const int RESTART_EVERY = 20;        // iterations between restarts of CG
+const double MIN_IMPROVEMENT = 1e-4; // a smaller drop counts as stalled
+const int PATIENCE = 5;              // stalled iterations allowed in a row
 
-// Armijo rule (lecture: gradient methods part a). A step alpha along the
-// direction d is accepted only if
-//     f(x + alpha d) - f(x) <= sigma * alpha * (gradient dot d)
-// The right side is negative, so the loss must go down by at least a
-// small part (sigma) of what the slope predicts.
-// The same number is #defined in kernels/physics.cl for coordinate descent.
+// The Armijo rule: a step is accepted only if the loss goes down by at least
+// this fraction of what the slope predicts. This must match coordinates.cl.
 const double ARMIJO_SIGMA = 1e-4;
 
+// Limits on how much the parabola may change a step.
+const double SMALLEST_CHANGE = 0.1;
+const double LARGEST_CUT = 0.5;
+const double LARGEST_GROWTH = 10.0;
+
+// What conjugate gradient remembers from one iteration to the next.
+struct SearchState{
+    double oldGradientNorm;         // old gradient dot old gradient
+    double step;                    // the last step size that worked
+};
+
 // Function prototypes (only used in this file)
-double rmsOf(double loss, int fluidCells);
-bool armijo(double candidate, double loss, double step, double slope);
-bool lineSearch(Gpu& gpu, const Settings& settings, double& loss,
-                double slope);
-bool parabolaLineSearch(Gpu& gpu, const Settings& settings, double& loss,
-                        double slope, double& step);
+double findRms(double loss, int fluidCells);
+void checkNumber(double value, const string &name);
+bool passesArmijo(double candidate, double loss, double step, double slope);
+double findParabolaStep(double slope, double curvature, double smallest,
+                        double largest);
+bool searchByHalves(Gpu &gpu, const Settings &settings, double slope,
+                    double &loss);
+void improveTrial(Gpu &gpu, double loss, double slope, double curvature,
+                  double &trial, double &candidate);
+bool searchByParabola(Gpu &gpu, const Settings &settings, double slope,
+                      double &step, double &loss);
+double findBeta(Gpu &gpu, double gradientNorm, double oldGradientNorm,
+                int iteration);
+bool runCoordinateStep(Gpu &gpu, const Settings &settings, double &loss);
+bool runGradientStep(Gpu &gpu, const Settings &settings, int method,
+                     int iteration, SearchState &state, double &loss);
 
-/*
-    rmsOf: turns the loss into an RMS residual per fluid cell.
-    (Each cell's loss is 1/2 of its squared residuals.)
-    Precondition:  fluidCells > 0
-    Postcondition: returns the RMS residual
-*/
-double rmsOf(double loss, int fluidCells){
-    return sqrt(2.0 * loss / fluidCells);
-}
-
-/*
-    armijo: checks the Armijo condition.
-    Precondition:  slope is gradient dot direction (below zero), step > 0
-    Postcondition: returns true if candidate is a real number and the
-                   loss went down enough
-*/
-bool armijo(double candidate, double loss, double step, double slope){
-    bool passed = false;
-
-    if(isfinite(candidate)){
-        if(candidate - loss <= ARMIJO_SIGMA * step * slope){
-            passed = true;
-        }
-    }
-
-    return passed;
-}
-
-/*
-    lineSearch: backtracking line search with the Armijo rule
-    (used by gradient descent).
-    Tries step = learningRate, then half of it, then half again, ...
-    until the Armijo condition holds.
-    Precondition:  gpu holds a search direction; slope is
-                   gradient dot direction (below zero)
-    Postcondition: if a step passed, the GPU keeps that flow, loss is
-                   updated, and true is returned; otherwise nothing
-                   changes and false is returned
-*/
-bool lineSearch(Gpu& gpu, const Settings& settings, double& loss,
-                double slope){
-    double step = settings.learningRate;
-    double candidate;
-
-    for(int attempt = 0; attempt < settings.maxLineSearch; attempt++){
-        gpu.makeTrial(step);
-        candidate = gpu.trialLoss();
-
-        if(armijo(candidate, loss, step, slope)){
-            gpu.acceptTrial();
-            loss = candidate;
-            return true;
-        }
-
-        step = step * 0.5;
-    }
-
-    return false;
-}
-
-/*
-    parabolaLineSearch: line search for conjugate gradient.
-    Conjugate gradient works best when each step lands near the lowest
-    point along the direction (the "minimization rule" from the
-    lectures). We know three things about the loss along the direction:
-        the loss now (loss), its slope now (slope), and the loss at the
-        trial step (candidate).
-    A parabola  loss + slope*s + curvature*s*s  fits these three facts.
-    Its lowest point is at  s = -slope / (2 * curvature).
-    This is the same formula as the exact line search for a quadratic
-    in the lectures: alpha = -(gradient dot d) / (d' Q d).
-    Precondition:  gpu holds a downhill search direction; slope is
-                   gradient dot direction (below zero); step is the first
-                   step to try
-    Postcondition: if a step passed the Armijo test, the GPU keeps that
-                   flow, loss and step are updated, and true is returned;
-                   otherwise nothing changes and false is returned
-*/
-bool parabolaLineSearch(Gpu& gpu, const Settings& settings, double& loss,
-                        double slope, double& step){
-    double trial = step;
-    double candidate;
-    double curvature;
-    double best;
-    double bestLoss;
-
-    for(int attempt = 0; attempt < settings.maxLineSearch; attempt++){
-        gpu.makeTrial(trial);
-        candidate = gpu.trialLoss();
-        curvature = (candidate - loss - slope * trial) / (trial * trial);
-
-        if(armijo(candidate, loss, trial, slope)){
-            // The trial step is good. If the parabola has a lowest
-            // point, try it too and keep whichever loss is lower.
-            if(curvature > 0.0){
-                best = -slope / (2.0 * curvature);
-
-                // Do not jump too far from the step we just tested.
-                if(best > 10.0 * trial){
-                    best = 10.0 * trial;
-                }
-                if(best < 0.1 * trial){
-                    best = 0.1 * trial;
-                }
-
-                gpu.makeTrial(best);
-                bestLoss = gpu.trialLoss();
-                if(armijo(bestLoss, loss, best, slope) && bestLoss < candidate){
-                    gpu.acceptTrial();
-                    loss = bestLoss;
-                    step = best;
-                    return true;
-                }
-
-                // The lowest point was not better: go back to the trial.
-                gpu.makeTrial(trial);
-            }
-
-            gpu.acceptTrial();
-            loss = candidate;
-            step = trial;
-            return true;
-        }
-
-        // The step was too big. Try the lowest point of the parabola,
-        // kept between 1/10 and 1/2 of this step. If the loss was not a
-        // real number, just cut the step in half.
-        if(isfinite(candidate) && curvature > 0.0){
-            best = -slope / (2.0 * curvature);
-            if(best < 0.1 * trial){
-                best = 0.1 * trial;
-            }
-            if(best > 0.5 * trial){
-                best = 0.5 * trial;
-            }
-            trial = best;
-        }
-        else{
-            trial = trial * 0.5;
-        }
-    }
-
-    return false;
-}
-
-Result optimize(Gpu& gpu, const Settings& settings, int method,
-                vector<double>& convergence){
-    Result result;
+//****************************************************************************
+// Purpose: Lower the loss of the flow on the GPU for one time step.
+//
+// Parameters: gpu       - holds the flow
+//             settings  - the simulation
+//             method    - COORDINATE_DESCENT, GRADIENT_DESCENT or
+//                         CONJUGATE_GRADIENT
+//             residuals - filled with the RMS before the first iteration and
+//                         after each iteration
+//
+// Pre:  The boundaries on the GPU are set for this time step. residuals has
+//       room for settings.maxIterations + 1 values.
+//
+// Post: The improved flow is on the GPU. Returns what the optimizer did.
+//       Ends the program if the loss is not a real number.
+//****************************************************************************
+Result optimize(Gpu &gpu, const Settings &settings, int method,
+                double residuals[]){
+    Result result = {0, 0.0, 0.0, 0.0};
+    SearchState state = {0.0, settings.learningRate};
     int fluidCells = gpu.getFluidCells();
     int stallCount = 0;
-    double loss;
-    double oldLoss;
-    double gradientNorm;
-    double previousGradientNorm = 0.0;
-    double beta;
-    double slope;
-    double overlap;
-    double improvement;
-    double cgStep = settings.learningRate;   // first CG trial step
-    bool accepted;
+    double loss = gpu.findLoss();
+    double oldLoss = 0.0;
+    double rms = 0.0;
+    bool isImproving = true;
 
-    convergence.clear();
-    result.iterations = 0;
+    checkNumber(loss, "Starting loss");
+    rms = findRms(loss, fluidCells);
+    result.initialRms = rms;
+    residuals[0] = rms;
 
-    loss = gpu.loss();
-    if(!isfinite(loss)){
-        stopWithError("Initial loss is not finite");
-    }
-    result.initialRMS = rmsOf(loss, fluidCells);
-    convergence.push_back(result.initialRMS);
-
-    for(int iteration = 1; iteration <= settings.maxIterations;
-        iteration++){
-
-        // Stop early when the flow is already good enough.
-        if(rmsOf(loss, fluidCells) <= settings.tolerance){
-            break;
-        }
-
+    while(result.iterations < settings.maxIterations
+          && rms > settings.tolerance && isImproving){
         oldLoss = loss;
-        accepted = false;
+        result.iterations++;
 
         if(method == COORDINATE_DESCENT){
-            // One sweep over every cell (the Armijo test is inside the
-            // GPU kernel), then check that the total loss went down.
-            gpu.coordinateSweep(settings.learningRate);
-            loss = gpu.loss();
-            if(isfinite(loss) && loss < oldLoss){
-                accepted = true;
-            }
+            isImproving = runCoordinateStep(gpu, settings, loss);
         }
         else{
-            // Gradient descent and conjugate gradient both start here.
-            gradientNorm = gpu.gradient();       // gradient dot gradient
-            if(!isfinite(gradientNorm)){
-                stopWithError("Gradient is not finite");
-            }
-            if(gradientNorm < TINY){
-                break;                           // stationary point
-            }
-
-            // direction = -gradient + beta * old direction
-            // Gradient descent: beta = 0.
-            // Conjugate gradient: Polak-Ribiere beta
-            //     beta = gradient dot (gradient - old gradient)
-            //            / (old gradient dot old gradient)
-            // If beta comes out below zero we use 0 (a plain gradient
-            // step). Every RESTART_EVERY iterations we also restart with
-            // beta = 0.
-            beta = 0.0;
-            if(method == CONJUGATE_GRADIENT && previousGradientNorm > TINY
-               && iteration % RESTART_EVERY != 0){
-                overlap = gpu.gradientOverlap();
-                beta = (gradientNorm - overlap) / previousGradientNorm;
-                if(beta < 0.0 || !isfinite(beta)){
-                    beta = 0.0;
-                }
-            }
-            gpu.makeDirection(beta);
-
-            // The direction must go downhill: gradient dot d < 0.
-            // If it does not, use -gradient instead.
-            slope = gpu.directionSlope();
-            if(slope >= 0.0){
-                beta = 0.0;
-                gpu.makeDirection(0.0);
-                slope = -gradientNorm;
-            }
-
-            if(method == CONJUGATE_GRADIENT){
-                accepted = parabolaLineSearch(gpu, settings, loss, slope,
-                                              cgStep);
-
-                // If the conjugate direction failed, try -gradient once.
-                if(!accepted && beta != 0.0){
-                    gpu.makeDirection(0.0);
-                    cgStep = settings.learningRate;
-                    accepted = parabolaLineSearch(gpu, settings, loss,
-                                                  -gradientNorm, cgStep);
-                }
-            }
-            else{
-                accepted = lineSearch(gpu, settings, loss, slope);
-            }
-
-            // Save this direction and gradient for the next beta.
-            if(accepted){
-                gpu.rememberDirection();
-                gpu.rememberGradient();
-                previousGradientNorm = gradientNorm;
-            }
+            isImproving = runGradientStep(gpu, settings, method,
+                                          result.iterations, state, loss);
         }
 
-        if(!isfinite(loss)){
-            stopWithError("Objective became non-finite");
-        }
+        checkNumber(loss, "Loss");
+        rms = findRms(loss, fluidCells);
+        residuals[result.iterations] = rms;
 
-        result.iterations = iteration;
-        convergence.push_back(rmsOf(loss, fluidCells));
-
-        // Coordinate descent can zig-zag: the loss keeps dropping by a
-        // tiny amount but never reaches the tolerance. Stop when it has
-        // improved by less than MIN_IMPROVEMENT for PATIENCE iterations
-        // in a row.
-        if(method == COORDINATE_DESCENT && accepted){
-            improvement = (oldLoss - loss) / oldLoss;
-            if(improvement < MIN_IMPROVEMENT){
+        // Coordinate descent can keep improving by a tiny amount without
+        // ever reaching the tolerance, so stop after a few stalls in a row.
+        if(method == COORDINATE_DESCENT && isImproving){
+            if((oldLoss - loss) / oldLoss < MIN_IMPROVEMENT){
                 stallCount++;
             }
             else{
                 stallCount = 0;
             }
-            if(stallCount >= PATIENCE){
-                break;
-            }
-        }
-
-        // No step lowered the loss, so more iterations will not help.
-        if(!accepted){
-            break;
+            isImproving = (stallCount < PATIENCE);
         }
     }
 
-    result.objective = loss;
-    result.finalRMS = rmsOf(loss, fluidCells);
+    result.finalRms = rms;
+    result.loss = loss;
     return result;
-}
+}// end optimize
+
+//****************************************************************************
+// Purpose: Turn the loss into the RMS residual of a fluid cell. The loss of
+//          a cell is 1/2 of its squared residuals.
+//
+// Parameters: loss       - the total loss
+//             fluidCells - number of fluid cells
+//
+// Pre:  fluidCells > 0 (loadGeometry checks this)
+//
+// Post: Returns the RMS.
+//****************************************************************************
+double findRms(double loss, int fluidCells){
+    return sqrt(2.0 * loss / fluidCells);
+}// end findRms
+
+//****************************************************************************
+// Purpose: Check that a value is a real number.
+//
+// Parameters: value - the value to check
+//             name  - what the value is, for the error message
+//
+// Pre:  None
+//
+// Post: Ends the program if the value is infinite or not a number.
+//****************************************************************************
+void checkNumber(double value, const string &name){
+    if(!isfinite(value)){
+        stopWithError(name + " is not a real number");
+    }
+}// end checkNumber
+
+//****************************************************************************
+// Purpose: Check the Armijo rule for a step.
+//
+// Parameters: candidate - the loss after the step
+//             loss      - the loss before the step
+//             step      - the step size
+//             slope     - gradient dot direction
+//
+// Pre:  step > 0 and slope < 0
+//
+// Post: Returns true if the loss went down enough.
+//****************************************************************************
+bool passesArmijo(double candidate, double loss, double step, double slope){
+    return isfinite(candidate)
+           && candidate - loss <= ARMIJO_SIGMA * step * slope;
+}// end passesArmijo
+
+//****************************************************************************
+// Purpose: Find the step to the lowest point of a parabola. This is the
+//          exact line search of a quadratic function.
+//
+// Parameters: slope     - the slope of the parabola at step 0
+//             curvature - the number in front of step ^ 2
+//             smallest  - the smallest step to return
+//             largest   - the largest step to return
+//
+// Pre:  curvature > 0
+//
+// Post: Returns the step.
+//****************************************************************************
+double findParabolaStep(double slope, double curvature, double smallest,
+                        double largest){
+    double step = -slope / (2.0 * curvature);
+
+    if(step < smallest){
+        step = smallest;
+    }
+    else if(step > largest){
+        step = largest;
+    }
+
+    return step;
+}// end findParabolaStep
+
+//****************************************************************************
+// Purpose: The line search of gradient descent. The step is cut in half
+//          until the Armijo rule accepts it.
+//
+// Parameters: gpu      - holds the flow and the direction
+//             settings - the simulation
+//             slope    - gradient dot direction
+//             loss     - the loss, updated if a step is accepted
+//
+// Pre:  slope < 0
+//
+// Post: Returns true if a step was accepted. The GPU then has the new flow.
+//****************************************************************************
+bool searchByHalves(Gpu &gpu, const Settings &settings, double slope,
+                    double &loss){
+    int attempt = 0;
+    double step = settings.learningRate;
+    double candidate = 0.0;
+    bool isAccepted = false;
+
+    while(attempt < settings.maxLineSearch && !isAccepted){
+        gpu.makeTrial(step);
+        candidate = gpu.findTrialLoss();
+
+        if(passesArmijo(candidate, loss, step, slope)){
+            gpu.acceptTrial();
+            loss = candidate;
+            isAccepted = true;
+        }
+
+        step = step * 0.5;
+        attempt++;
+    }
+
+    return isAccepted;
+}// end searchByHalves
+
+//****************************************************************************
+// Purpose: Try to replace a good step with an even better one, at the lowest
+//          point of the parabola.
+//
+// Parameters: gpu       - holds the flow and the direction
+//             loss      - the loss before the step
+//             slope     - gradient dot direction
+//             curvature - the curvature of the parabola
+//             trial     - the good step, updated if a better one is found
+//             candidate - the loss of the trial, updated with it
+//
+// Pre:  curvature > 0
+//
+// Post: The trial flow on the GPU matches trial and candidate.
+//****************************************************************************
+void improveTrial(Gpu &gpu, double loss, double slope, double curvature,
+                  double &trial, double &candidate){
+    double best = findParabolaStep(slope, curvature, SMALLEST_CHANGE * trial,
+                                   LARGEST_GROWTH * trial);
+    double bestLoss = 0.0;
+
+    gpu.makeTrial(best);
+    bestLoss = gpu.findTrialLoss();
+
+    if(passesArmijo(bestLoss, loss, best, slope) && bestLoss < candidate){
+        trial = best;
+        candidate = bestLoss;
+    }
+    else{
+        gpu.makeTrial(trial);       // go back to the first step
+    }
+}// end improveTrial
+
+//****************************************************************************
+// Purpose: The line search of conjugate gradient, which needs steps close to
+//          the lowest point. The loss, its slope and the loss of one trial
+//          step are enough to draw a parabola:
+//              loss + slope * step + curvature * step ^ 2
+//
+// Parameters: gpu      - holds the flow and the direction
+//             settings - the simulation
+//             slope    - gradient dot direction
+//             step     - the first step to try, updated if one is accepted
+//             loss     - the loss, updated if a step is accepted
+//
+// Pre:  slope < 0 and step > 0
+//
+// Post: Returns true if a step was accepted. The GPU then has the new flow.
+//****************************************************************************
+bool searchByParabola(Gpu &gpu, const Settings &settings, double slope,
+                      double &step, double &loss){
+    int attempt = 0;
+    double trial = step;
+    double candidate = 0.0;
+    double curvature = 0.0;
+    bool isAccepted = false;
+
+    while(attempt < settings.maxLineSearch && !isAccepted){
+        gpu.makeTrial(trial);
+        candidate = gpu.findTrialLoss();
+        curvature = (candidate - loss - slope * trial) / (trial * trial);
+
+        if(passesArmijo(candidate, loss, trial, slope)){
+            if(curvature > 0.0){
+                improveTrial(gpu, loss, slope, curvature, trial, candidate);
+            }
+            gpu.acceptTrial();
+            loss = candidate;
+            step = trial;
+            isAccepted = true;
+        }
+        else if(isfinite(candidate) && curvature > 0.0){
+            trial = findParabolaStep(slope, curvature,
+                                     SMALLEST_CHANGE * trial,
+                                     LARGEST_CUT * trial);
+        }
+        else{
+            trial = trial * 0.5;
+        }
+
+        attempt++;
+    }
+
+    return isAccepted;
+}// end searchByParabola
+
+//****************************************************************************
+// Purpose: Calculate the Polak-Ribiere beta of conjugate gradient:
+//              gradient dot (gradient - old gradient)
+//              / (old gradient dot old gradient)
+//
+// Parameters: gpu             - holds both gradients
+//             gradientNorm    - gradient dot gradient
+//             oldGradientNorm - old gradient dot old gradient, or 0 if there
+//                               is no old gradient
+//             iteration       - the iteration number, starting at 1
+//
+// Pre:  None
+//
+// Post: Returns beta. Returns 0 (a gradient descent step) if beta is
+//       negative or if it is time to restart.
+//****************************************************************************
+double findBeta(Gpu &gpu, double gradientNorm, double oldGradientNorm,
+                int iteration){
+    double beta = 0.0;
+
+    if(oldGradientNorm > TINY && iteration % RESTART_EVERY != 0){
+        beta = (gradientNorm - gpu.findGradientOverlap()) / oldGradientNorm;
+        if(beta < 0.0 || !isfinite(beta)){
+            beta = 0.0;
+        }
+    }
+
+    return beta;
+}// end findBeta
+
+//****************************************************************************
+// Purpose: Do one iteration of coordinate descent. The Armijo rule is
+//          checked on the GPU, in coordinates.cl.
+//
+// Parameters: gpu      - holds the flow
+//             settings - the simulation
+//             loss     - the loss, which is updated
+//
+// Pre:  None
+//
+// Post: Returns true if the loss went down.
+//****************************************************************************
+bool runCoordinateStep(Gpu &gpu, const Settings &settings, double &loss){
+    double oldLoss = loss;
+
+    gpu.sweepCoordinates(settings.learningRate);
+    loss = gpu.findLoss();
+
+    return loss < oldLoss;
+}// end runCoordinateStep
+
+//****************************************************************************
+// Purpose: Do one iteration of gradient descent or conjugate gradient.
+//          Gradient descent is the same as conjugate gradient with beta = 0.
+//
+// Parameters: gpu       - holds the flow
+//             settings  - the simulation
+//             method    - GRADIENT_DESCENT or CONJUGATE_GRADIENT
+//             iteration - the iteration number, starting at 1
+//             state     - what conjugate gradient remembers
+//             loss      - the loss, updated if a step is accepted
+//
+// Pre:  None
+//
+// Post: Returns true if a step was accepted.
+//****************************************************************************
+bool runGradientStep(Gpu &gpu, const Settings &settings, int method,
+                     int iteration, SearchState &state, double &loss){
+    double gradientNorm = gpu.findGradient();
+    double beta = 0.0;
+    double slope = 0.0;
+    bool isAccepted = false;
+
+    checkNumber(gradientNorm, "Gradient");
+
+    if(gradientNorm >= TINY){
+        if(method == CONJUGATE_GRADIENT){
+            beta = findBeta(gpu, gradientNorm, state.oldGradientNorm,
+                            iteration);
+        }
+        gpu.makeDirection(beta);
+        slope = gpu.findDirectionSlope();
+
+        // The direction must go downhill. If not, use -gradient.
+        if(slope >= 0.0){
+            beta = 0.0;
+            gpu.makeDirection(beta);
+            slope = -gradientNorm;
+        }
+
+        if(method == CONJUGATE_GRADIENT){
+            isAccepted = searchByParabola(gpu, settings, slope, state.step,
+                                          loss);
+
+            // If the conjugate direction failed, try -gradient once.
+            if(!isAccepted && beta > 0.0){
+                gpu.makeDirection(0.0);
+                state.step = settings.learningRate;
+                isAccepted = searchByParabola(gpu, settings, -gradientNorm,
+                                              state.step, loss);
+            }
+        }
+        else{
+            isAccepted = searchByHalves(gpu, settings, slope, loss);
+        }
+
+        if(isAccepted){
+            gpu.saveDirection();
+            gpu.saveGradient();
+            state.oldGradientNorm = gradientNorm;
+        }
+    }
+
+    return isAccepted;
+}// end runGradientStep

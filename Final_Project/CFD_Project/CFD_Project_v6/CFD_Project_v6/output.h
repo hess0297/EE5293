@@ -1,45 +1,28 @@
-/*
-    File:     output.h
-    Author:   Tim Hess
-    Class:    EE 5239 - Final Project
-    Date:     12/21/2026
-
-    Purpose:  Functions that save the results to CSV files.
-*/
-
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - output.h
+//
+// Purpose: Functions that measure the flow rates and save the CSV files.
+//****************************************************************************
 #ifndef OUTPUT_H
 #define OUTPUT_H
 
 #include <string>
-#include <vector>
 #include "cfdData.h"
+#include "Flow.h"
 using namespace std;
 
-/*
-    saveFlow: saves the final velocity and pressure of every cell.
-    Precondition:  flow holds the final flow (downloaded from the GPU)
-    Postcondition: filename has one row per cell: x, y, u, v, pressure, cell
-*/
-void saveFlow(const string& filename, const Flow& flow,
-              const Settings& settings);
+double findInletFlow(const Flow &flow, double dx);
+void findOutletFlows(const Flow &flow, double dx, double &right, double &top,
+                     double &other);
 
-/*
-    saveHistory: saves one row for every time step.
-    Precondition:  history has one Result per time step
-    Postcondition: filename has the iterations and RMS of each step
-*/
-void saveHistory(const string& filename, const vector<Result>& history,
+void saveFlow(const string &filename, const Flow &flow, double dx);
+void saveHistory(const string &filename, const Result history[], int steps,
                  double dt);
-
-/*
-    addSummary: adds one row for a finished simulation to summary.csv.
-    Precondition:  first is true for the first simulation of the run
-    Postcondition: if first, the file is started over with a header row;
-                   otherwise the row is added to the end of the file
-*/
-void addSummary(const string& filename, bool first, const string& geometry,
-                const string& method, double rate,
-                const vector<Result>& history, const Flow& flow,
-                const Settings& settings, double seconds);
+void addSummary(const string &filename, bool isFirst, const RunInfo &run,
+                const Settings &settings, const Flow &flow, double lastRms,
+                double seconds);
 
 #endif

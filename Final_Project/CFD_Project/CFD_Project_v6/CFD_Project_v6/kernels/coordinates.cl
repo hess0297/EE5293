@@ -1,84 +1,126 @@
-// Coordinate descent on the GPU. Neighboring cells cannot update together,
-// so we divide the cells into 25 groups (colors) in a 5 x 5 pattern.
-// (A pressure changes the loss up to 2 cells away, so two cells that
-// update at the same time must be at least 5 apart.)
-// Each work item changes u, then v, then pressure in its own cell.
-__kernel void coordinateSweep(
-    __global double* u, __global double* v, __global double* p,
-    __global const double* oldU, __global const double* oldV,
-    __global const int* cells, int nx, int ny,
-    double dx, double dt, double density, double viscosity,
-    double speed, double weight, double pressureScale,
-    double learningRate, int color, int maxLineSearch)
-{
-    int k = (int)get_global_id(0);
-    if (k >= nx * ny) return;
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - coordinates.cl
+//
+// Purpose: The coordinate descent kernel. It changes one value at a time.
+//
+//          Cells that are close together can not change at the same time.
+//          A pressure changes the loss up to 2 cells away, so cells that
+//          change together must be at least 5 apart. The cells are split
+//          into 5 x 5 = 25 colors, and each run changes one color.
+//****************************************************************************
 
+// Cells of the same color are this far apart. This number squared must match
+// COLOR_COUNT in Gpu.h.
+#define COLOR_SPACING 5
+
+// Armijo rule. This must match ARMIJO_SIGMA in optimizer.cpp.
+#define ARMIJO_SIGMA 1e-4
+
+//****************************************************************************
+// Purpose: Find a change to one value that lowers the loss. The step is cut
+//          in half until the Armijo rule accepts it.
+//
+// Parameters: flow          - the grid
+//             kind          - KIND_U, KIND_V or KIND_P
+//             cell          - position of the cell
+//             scale         - the normal size of this value
+//             learningRate  - the first step to try
+//             maxLineSearch - how many steps to try
+//
+// Pre:  The value may be changed (see canChange in physics.cl).
+//
+// Post: Returns the amount to add to the value, or 0 if no step worked.
+//****************************************************************************
+double findBestChange(struct FlowData flow, int kind, int cell, double scale,
+                      double learningRate, int maxLineSearch){
+    int i = cell / flow.ny;
+    int j = cell % flow.ny;
+    int cellCount = getCellCount(kind);
+    int attempt = 0;
+    bool isAccepted = false;
+    struct Change change = makeChange(NO_CHANGE, NO_CHANGE, 0.0);
+    double original = addNearbyLoss(flow, change, i, j, cellCount);
+    double slope = findSlope(flow, kind, cell, scale);
+    double step = learningRate;
+    double candidate = 0.0;
+    double bestChange = 0.0;
+
+    while(attempt < maxLineSearch && !isAccepted){
+        change = makeChange(kind, cell, -step * slope * scale);
+        candidate = addNearbyLoss(flow, change, i, j, cellCount);
+
+        if(isfinite(candidate) && candidate - original
+           <= -ARMIJO_SIGMA * step * slope * slope){
+            bestChange = change.amount;
+            isAccepted = true;
+        }
+
+        step = step * 0.5;
+        attempt++;
+    }
+
+    return bestChange;
+}// end findBestChange
+
+//****************************************************************************
+// Purpose: Change u, then v, then p in one cell. The GPU runs one copy of
+//          this kernel for every cell, but only cells of one color change.
+//
+// Parameters: u, v, p       - the flow, which is changed
+//             oldU, oldV    - the flow at the last time step
+//             cells         - the cell types
+//             nx to weight  - see FlowData in physics.cl
+//             pressureScale - normal size of a pressure
+//             learningRate  - the first step to try
+//             color         - which color to change, 0 to 24
+//             maxLineSearch - how many steps to try
+//
+// Pre:  None
+//
+// Post: The loss is the same or lower.
+//****************************************************************************
+__kernel void sweepCoordinates(__global double *u,
+                               __global double *v,
+                               __global double *p,
+                               __global const double *oldU,
+                               __global const double *oldV,
+                               __global const int *cells,
+                               int nx, int ny, double dx, double dt,
+                               double density, double viscosity,
+                               double speed, double weight,
+                               double pressureScale, double learningRate,
+                               int color, int maxLineSearch){
+    struct FlowData flow = makeFlowData(u, v, p, oldU, oldV, cells, nx, ny,
+                                        dx, dt, density, viscosity,
+                                        speed, weight);
+    int k = get_global_id(0);
     int i = k / ny;
     int j = k % ny;
-    if ((i % 5) + 5 * (j % 5) != color) return;
-    if (cells[k] != FLUID && cells[k] != INLET) return;
+    int cellColor = (i % COLOR_SPACING)
+                    + COLOR_SPACING * (j % COLOR_SPACING);
+    double scale = 0.0;
+    double amount = 0.0;
 
-    int xs[STENCIL] = { i, i + 1, i - 1, i, i, i + 2, i - 2, i, i };
-    int ys[STENCIL] = { j, j, j, j + 1, j - 1, j, j, j + 2, j - 2 };
+    if(k < nx * ny && cellColor == color){
+        for(int kind = 0; kind < KIND_COUNT; kind++){
+            if(canChange(kind, cells[k])){
+                scale = getScale(kind, speed, pressureScale);
+                amount = findBestChange(flow, kind, k, scale, learningRate,
+                                        maxLineSearch);
 
-    for (int kind = 0; kind < 3; kind++)
-    {
-        if (kind < 2 && cells[k] != FLUID) continue;
-        // kind 0 = u, kind 1 = v, kind 2 = pressure
-        int cellsToCheck = 5;
-        double scale = speed;
-        double value = u[k];
-        if (kind == 1)
-        {
-            value = v[k];
-        }
-        if (kind == 2)
-        {
-            cellsToCheck = STENCIL;
-            scale = pressureScale;
-            value = p[k];
-        }
-        double delta = 0.00001 * fmax(1.0, fabs(value / scale)) * scale;
-
-        double original = 0.0;
-        double plus = 0.0;
-        double minus = 0.0;
-        for (int n = 0; n < cellsToCheck; n++)
-        {
-            original += cellLoss(u,v,p,oldU,oldV,cells,nx,ny,
-                                 dx,dt,density,viscosity,speed,weight,
-                                 xs[n],ys[n],-1,-1,0.0);
-            plus += cellLoss(u,v,p,oldU,oldV,cells,nx,ny,
-                             dx,dt,density,viscosity,speed,weight,
-                             xs[n],ys[n],kind,k,delta);
-            minus += cellLoss(u,v,p,oldU,oldV,cells,nx,ny,
-                              dx,dt,density,viscosity,speed,weight,
-                              xs[n],ys[n],kind,k,-delta);
-        }
-        double gradient = (plus - minus) * scale / (2.0 * delta);
-        double step = learningRate;
-        for (int attempt = 0; attempt < maxLineSearch; attempt++)
-        {
-            double change = -step * gradient * scale;
-            double candidate = 0.0;
-            for (int n = 0; n < cellsToCheck; n++)
-                candidate += cellLoss(u,v,p,oldU,oldV,cells,nx,ny,
-                                      dx,dt,density,viscosity,speed,weight,
-                                      xs[n],ys[n],kind,k,change);
-            // Armijo rule along this coordinate. The slope of the loss
-            // along the change is (gradient / scale) * change
-            // = -step * gradient^2.
-            if (isfinite(candidate)
-                && candidate - original
-                   <= -ARMIJO_SIGMA * step * gradient * gradient)
-            {
-                if (kind == 0) u[k] += change;
-                if (kind == 1) v[k] += change;
-                if (kind == 2) p[k] += change;
-                break;
+                if(kind == KIND_U){
+                    u[k] += amount;
+                }
+                else if(kind == KIND_V){
+                    v[k] += amount;
+                }
+                else{
+                    p[k] += amount;
+                }
             }
-            step *= 0.5;
         }
     }
-}
+}// end sweepCoordinates

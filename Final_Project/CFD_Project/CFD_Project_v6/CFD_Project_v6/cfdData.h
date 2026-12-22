@@ -1,85 +1,77 @@
-/*
-    File:     cfdData.h
-    Author:   Tim Hess
-    Class:    EE 5239 - Final Project (CFD with optimization on the GPU)
-    Date:     12/21/2026
-
-    Purpose:  The constants and structures that every other file uses.
-              - cell type numbers from the geometry files
-              - optimization method numbers
-              - Settings: the numbers that describe one simulation
-              - Flow:     the grid of velocity and pressure values
-              - Result:   what happened during one time step
-*/
-
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - cfdData.h
+//
+// Purpose: The constants and structures that the other files share.
+//****************************************************************************
 #ifndef CFDDATA_H
 #define CFDDATA_H
 
 #include <string>
-#include <vector>
 using namespace std;
 
-// Cell type numbers used in the geometry text files.
-// The same numbers are #defined in kernels/physics.cl.
+// Cell types used in the geometry files. These must match physics.cl.
 const int FLUID = 0;
 const int WALL = 1;
 const int INLET = 2;
 const int OUTLET = 3;
-const int FARFIELD = 4;          // outer edge of the air box (airfoil case)
+const int FARFIELD = 4;             // outer edge of the air box
 
-// Optimization method numbers.
+// The two geometries.
+const int WATER_PIPE = 0;
+const int AIRFOIL = 1;
+const int GEOMETRY_COUNT = 2;
+
+// The two ways that the inlet speed can change.
+const int STEP_INPUT = 0;           // almost all at once
+const int RAMP_INPUT = 1;           // slowly, with a constant acceleration
+const int INPUT_COUNT = 2;
+
+// The three optimization methods.
 const int COORDINATE_DESCENT = 0;
 const int GRADIENT_DESCENT = 1;
 const int CONJUGATE_GRADIENT = 2;
+const int METHOD_COUNT = 3;
 
-// Everything needed to describe one simulation.
-// makeSettings() in main.cpp gives every member a value.
+// Everything needed to describe one simulation. makeSettings in main.cpp
+// fills in every member.
 struct Settings{
-    double density;              // kg/m^3
-    double viscosity;            // kinematic viscosity, m^2/s
-    double inletSpeed;           // largest inlet speed, m/s
-    double initialSpeed;         // inlet speed at the start, m/s
-    bool externalFlow;           // true = airfoil, false = water pipe
-    double dx;                   // grid cell size, m
-    double dt;                   // time step size, s
-    double continuityWeight;     // weight on the continuity residual
-    double learningRate;         // first step size the optimizer tries
-    double tolerance;            // stop when the RMS residual is this small
+    string geometryFile;
+    bool isAirfoil;                 // false for the water pipe
+    double density;                 // kg/m^3
+    double viscosity;               // kinematic viscosity, m^2/s
+    double startSpeed;              // inlet speed before the change, m/s
+    double endSpeed;                // inlet speed after the change, m/s
+    double changeStart;             // when the speed starts to change, s
+    double changeTime;              // how long the change takes, s
+    double dx;                      // size of a grid cell, m
+    double dt;                      // size of a time step, s
     int timeSteps;
-    int maxIterations;           // optimizer iterations per time step
-    int maxLineSearch;           // how many times a step can be halved
+    int maxIterations;              // optimizer iterations per time step
+    int maxLineSearch;              // how many step sizes to try
+    double learningRate;            // first step size to try
+    double tolerance;               // stop when the RMS is this small
+    double continuityWeight;        // weight of the continuity residual
 };
 
-// The flow on the grid. The grid is stored in 1D arrays (vectors).
-// Cell (i, j) is stored at position i * ny + j.
-// loadGeometry() in geometry.cpp fills in every member.
-struct Flow{
-    int nx;                      // number of cells across (x)
-    int ny;                      // number of cells up (y)
-    int fluidCells;              // how many cells are FLUID
-    vector<int> cell;            // cell type of every cell
-    vector<double> u;            // x velocity
-    vector<double> v;            // y velocity
-    vector<double> p;            // pressure
-
-    int index(int i, int j) const {return i * ny + j;}
+// The names used in the output files of one simulation.
+struct RunInfo{
+    string geometry;
+    string input;
+    string method;
+    string fileName;                // all of the names joined together
 };
 
 // What the optimizer did during one time step.
-// optimize() in optimizer.cpp fills in every member.
 struct Result{
     int iterations;
-    double initialRMS;
-    double finalRMS;
-    double objective;
+    double initialRms;
+    double finalRms;
+    double loss;
 };
 
-/*
-    stopWithError: prints an error message and ends the program.
-    (It is written in main.cpp.)
-    Precondition:  message describes what went wrong
-    Postcondition: the program ends with exit code 1
-*/
-void stopWithError(const string& message);
+void stopWithError(const string &message);
 
 #endif

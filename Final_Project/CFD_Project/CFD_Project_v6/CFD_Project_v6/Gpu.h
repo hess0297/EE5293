@@ -1,22 +1,17 @@
-/*
-    File:     Gpu.h
-    Author:   Tim Hess
-    Class:    EE 5239 - Final Project
-    Date:     12/21/2026
-
-    Purpose:  The Gpu class. It owns everything on the graphics card:
-              the OpenCL setup, the compiled kernels from the kernels
-              folder, and the GPU arrays (buffers) that hold the flow.
-
-              The flow stays on the GPU the whole time. The CPU only gets
-              back single numbers (a loss or a dot product), so very little
-              data has to travel between the CPU and the GPU.
-
-              The member functions are written in two files:
-                  gpuSetup.cpp - start the GPU, make buffers, set arguments
-                  gpuMath.cpp  - the math steps the optimizer calls
-*/
-
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - Gpu.h
+//
+// Purpose: The Gpu class. It owns everything on the graphics card: the
+//          OpenCL setup, the kernels (functions that run on the GPU) and the
+//          buffers (arrays in GPU memory).
+//
+//          The methods are in two files:
+//              gpuSetup.cpp - starts the GPU and moves data
+//              gpuMath.cpp  - does the math for the optimizer
+//****************************************************************************
 #ifndef GPU_H
 #define GPU_H
 
@@ -24,42 +19,47 @@
 #include <CL/cl.h>
 #include <string>
 #include "cfdData.h"
+#include "Flow.h"
 using namespace std;
 
-// The reduction kernels add numbers in groups of 128.
-// This must match the 128 in kernels/reductions.cl.
+// How many numbers a reduction kernel adds. This must match reductions.cl.
 const int BLOCK_SIZE = 128;
 
-class Gpu{
+// Coordinate descent splits the cells into 5 x 5 colors. This must match
+// COLOR_SPACING in coordinates.cl.
+const int COLOR_COUNT = 25;
 
+// Each cell has three values: u, v and p.
+const int VALUES_PER_CELL = 3;
+
+// Never copy a Gpu. Always pass it by reference (Gpu &gpu), because two
+// copies would release the same GPU memory twice.
+class Gpu{
     public:
-        // Never copy a Gpu object (pass it by reference, Gpu& gpu).
-        // A copy would free the same GPU memory twice.
         Gpu();
         ~Gpu();
 
-        // ----- gpuSetup.cpp -----
+        // Methods in gpuSetup.cpp
         void start();
-        void loadFlow(const Flow& flow, const Settings& newSettings);
+        void loadFlow(const Flow &flow, const Settings &settings);
         void beginTimeStep();
         void setBoundarySpeed(double speed);
         void finishTimeStep();
-        void downloadFlow(Flow& flow);
+        void downloadFlow(Flow &flow);
+        int getFluidCells() const {return fluidCells;}
 
-        // ----- gpuMath.cpp -----
-        double loss();
-        double trialLoss();
-        double gradient();
+        // Methods in gpuMath.cpp
+        double findLoss();
+        double findTrialLoss();
+        double findGradient();
+        double findDirectionSlope();
+        double findGradientOverlap();
         void makeDirection(double beta);
-        double directionSlope();
         void makeTrial(double step);
         void acceptTrial();
-        void rememberDirection();
-        void rememberGradient();
-        double gradientOverlap();
-        void coordinateSweep(double step);
-
-        int getFluidCells() const {return fluidCells;}
+        void saveDirection();
+        void saveGradient();
+        void sweepCoordinates(double step);
 
     private:
         // OpenCL objects
@@ -68,68 +68,87 @@ class Gpu{
         cl_command_queue queue;
         cl_program program;
 
-        // Kernels (the function name inside the .cl file is in quotes)
-        cl_kernel lossKernel;                  // "residualLoss"
-        cl_kernel gradientKernel;              // "residualGradient"
-        cl_kernel directionKernel;             // "makeDirection"
-        cl_kernel trialKernel;                 // "trialFlow"
-        cl_kernel sumKernel;                   // "sumBlocks"
-        cl_kernel dotKernel;                   // "dotBlocks"
-        cl_kernel coordinateKernel;            // "coordinateSweep"
-        cl_kernel boundaryKernel;              // "updateBoundaries"
+        // Kernels
+        cl_kernel lossKernel;
+        cl_kernel gradientKernel;
+        cl_kernel directionKernel;
+        cl_kernel trialKernel;
+        cl_kernel sumKernel;
+        cl_kernel multiplyKernel;
+        cl_kernel coordinateKernel;
+        cl_kernel boundaryKernel;
 
-        // GPU arrays (buffers)
-        cl_mem cell;                           // cell types
-        cl_mem u;                              // current flow
+        // Buffers with one value for each cell
+        cl_mem cells;               // cell types
+        cl_mem u;                   // current flow
         cl_mem v;
         cl_mem p;
-        cl_mem oldU;                           // flow at the last time step
+        cl_mem oldU;                // flow at the last time step
         cl_mem oldV;
-        cl_mem trialU;                         // a flow the optimizer tries
+        cl_mem trialU;              // flow that the optimizer is trying
         cl_mem trialV;
         cl_mem trialP;
-        cl_mem lossValues;                     // loss of each cell
-        cl_mem gradientValues;                 // 3 values per cell (u, v, p)
-        cl_mem direction;                      // search direction
-        cl_mem oldDirection;                   // last search direction
-        cl_mem oldGradient;                    // last gradient (for CG beta)
-        cl_mem sumsA;                          // scratch space for adding
+        cl_mem lossValues;
+
+        // Buffers with three values for each cell
+        cl_mem gradient;
+        cl_mem oldGradient;
+        cl_mem direction;
+        cl_mem oldDirection;
+
+        // Buffers for adding long arrays
+        cl_mem sumsA;
         cl_mem sumsB;
 
-        // Sizes
         int nx;
         int ny;
-        int count;                         // nx * ny cells
-        int variables;                     // 3 * count (u, v and p)
+        int count;                  // number of cells
+        int valueCount;             // 3 * count
         int fluidCells;
+        double currentSpeed;        // inlet speed now, m/s
 
-        Settings settings;
-        double currentSpeed;
-
-        // Helper functions (gpuSetup.cpp)
-        void check(cl_int error, const string& task);
+        // Helpers in gpuSetup.cpp
+        void check(cl_int error, const string &task);
+        void findDevice(cl_device_type type);
+        void searchPlatform(cl_platform_id platform, cl_device_type type,
+                            cl_ulong &mostMemory);
+        void selectDevice();
+        void checkDoubleSupport();
+        void makeQueue();
+        string readKernelFiles();
+        void buildProgram(const string &source);
+        void printBuildLog();
+        cl_kernel makeKernel(const string &name);
+        void makeKernels();
+        void releaseKernel(cl_kernel &kernel);
         cl_mem makeBuffer(size_t bytes);
-        void copyToGpu(cl_mem buffer, size_t bytes, const void* data,
-                       const string& task);
-        void copyFromGpu(cl_mem buffer, size_t bytes, void* data,
-                         const string& task);
-        void copyOnGpu(cl_mem from, cl_mem to, size_t bytes,
-                       const string& task);
-        cl_kernel makeKernel(const string& kernelName);
-        void releaseBuffer(cl_mem& buffer);
-        void releaseKernel(cl_kernel& kernel);
+        void makeBuffers();
+        void releaseBuffer(cl_mem &buffer);
         void releaseBuffers();
+        void copyToGpu(cl_mem buffer, size_t bytes, const void *data);
+        void copyFromGpu(cl_mem buffer, size_t bytes, void *data);
+        void copyOnGpu(cl_mem from, cl_mem to, size_t bytes);
+        void uploadFlow(const Flow &flow);
+        void clearBuffer(cl_mem buffer, int size);
         void setBufferArg(cl_kernel kernel, int number, cl_mem buffer);
         void setIntArg(cl_kernel kernel, int number, int value);
         void setDoubleArg(cl_kernel kernel, int number, double value);
-        void runKernel(cl_kernel kernel, int workItems);
-        void findDevice(cl_platform_id* platforms, int platformCount,
-                        cl_device_type type);
+        void setFlowArgs(cl_kernel kernel, int number,
+                         const Settings &settings);
+        void setLossArgs(const Settings &settings);
+        void setGradientArgs(const Settings &settings, double pressureScale);
+        void setDirectionArgs();
+        void setTrialArgs(const Settings &settings, double pressureScale);
+        void setCoordinateArgs(const Settings &settings,
+                               double pressureScale);
+        void setBoundaryArgs(bool isAirfoil);
+        void runKernel(cl_kernel kernel, int copies);
 
-        // Helper functions (gpuMath.cpp)
-        double addUp(cl_mem numbers, int howMany);
-        double dot(cl_mem a, cl_mem b);
-        double lossOf(cl_mem flowU, cl_mem flowV, cl_mem flowP);
-};
+        // Helpers in gpuMath.cpp
+        int countBlocks(int size) const;
+        double addUp(cl_mem numbers, int size);
+        double findDotProduct(cl_mem a, cl_mem b);
+        double findFlowLoss(cl_mem flowU, cl_mem flowV, cl_mem flowP);
+};// end Gpu
 
 #endif

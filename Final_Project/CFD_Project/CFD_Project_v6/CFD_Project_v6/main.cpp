@@ -1,435 +1,497 @@
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - main.cpp
+//
+// Purpose: Simulates water in a pipe and air around an airfoil on the GPU.
+//          Each one is tested with a step and a ramp in the inlet speed, and
+//          each test is solved with three optimization methods.
+//****************************************************************************
 #include <iostream>
 #include <fstream>
 #include <string>
-#include <vector>
 #include <cstdlib>
 #include <omp.h>
 #include "cfdData.h"
-#include "geometry.h"
-#include "output.h"
 #include "Gpu.h"
-#include "optimizer.h"
+#include "simulation.h"
 using namespace std;
 
-// ------------------------------------------------------------------
-//  Settings you can change
-// ------------------------------------------------------------------
-const int GRID_SCALE = 1;            // 1, 2 or 4 (picks the geometry file)
-const int MAX_ITERATIONS = 50;       // optimizer iterations per time step
+// ----- Settings you can change ---------------------------------------------
+
+const int GRID_SCALE = 1;           // 1, 2 or 4 (4 is the finest grid)
+
+// Optimizer iterations in each time step. Start small, then raise them if
+// the last RMS is far above the tolerance.
+const int COORDINATE_ITERATIONS = 10;
+const int GRADIENT_ITERATIONS = 20;
+const int CONJUGATE_ITERATIONS = 20;
+
 const double LEARNING_RATE = 0.1;
-const double TOLERANCE = 1e-4;       // stop when RMS residual is this small
-// (1e-3 is too loose: the flow freezes)
+const double TOLERANCE = 1e-5;      // a larger one skips most of the ramp
 
-// true = run every case with learning rates 0.01, 0.1 and 1.0
+// true = run every case with all of the TEST_RATES
 const bool COMPARE_LEARNING_RATES = false;
+const int RATE_COUNT = 3;
+const double TEST_RATES[RATE_COUNT] = {0.01, 0.1, 1.0};
 
-// Water pipe: normal run
-const double WATER_DURATION = 0.05;
-const int WATER_STEPS = 1001;
-const double WATER_JUMP_TIME = 0.02;
-const double WATER_RAMP_TIME = 3.0;   // time to speed up after the jump, s
+// Water pipe. The ramp is an acceleration of 0.25 m/s^2.
+const double WATER_START_SPEED = 0.05;     // m/s
+const double WATER_END_SPEED = 0.10;       // m/s
+const double WATER_CHANGE_START = 0.05;    // s
+const double WATER_STEP_TIME = 0.01;       // s, 5 time steps
+const double WATER_RAMP_TIME = 0.2;        // s, 100 time steps
+const double WATER_DURATION = 0.5;         // s
+const int WATER_INTERVALS = 250;           // time steps at GRID_SCALE 1
 
-// Water pipe: step test. true = the inlet jumps from 0.05 to 0.25 m/s
-// at WATER_JUMP_TIME and the run lasts long enough for the flow to
-// settle. false = the normal run above. Only the water uses these.
-const bool WATER_STEP_TEST = true;
-// dt = duration / (steps - 1). Keep the CFL at or below 0.5:
-// dt <= 0.001 s at GRID_SCALE 1, 0.0005 s at 2, 0.00025 s at 4.
-const double STEP_TEST_DURATION = 1.5;     // s (about 4 trips through the pipe)
-const int STEP_TEST_STEPS = 1667;           // dt = 0.0009 s, CFL 0.45
-const double STEP_TEST_RAMP_TIME = 0.001;  // almost a sharp step, s
-const double STEP_TEST_TOLERANCE = 1e-4;   // reachable, and well below the
-// 5e-4 that the jump causes
+// Airfoil. The ramp is an acceleration of 500 m/s^2. A real aircraft is much
+// slower, but this lets the air react during a short simulation.
+const double AIRFOIL_START_SPEED = 20.0;   // m/s
+const double AIRFOIL_END_SPEED = 25.0;     // m/s
+const double AIRFOIL_CHANGE_START = 0.002; // s
+const double AIRFOIL_STEP_TIME = 0.0002;   // s, 6 time steps
+const double AIRFOIL_RAMP_TIME = 0.01;     // s, 300 time steps
+const double AIRFOIL_DURATION = 0.02;      // s
+const int AIRFOIL_INTERVALS = 600;         // time steps at GRID_SCALE 1
 
-// Airfoil: dt = 0.002 / 200 = 0.00001 s (CFL 0.5, the largest allowed)
-const double AIRFOIL_DURATION = 0.03;
-const int AIRFOIL_STEPS = 751;
+// ----- Settings that normally stay the same --------------------------------
 
-// Speed of the air at the start. Use 0.0 for the real run. For a short
-// test use 20.0: starting from 0 m/s the air is so slow that the RMS is
-// already below the tolerance, so the optimizers never run.
-const double AIRFOIL_START_SPEED = 20.0;
+const double WATER_DENSITY = 998.0;        // kg/m^3
+const double WATER_VISCOSITY = 1.0e-6;     // m^2/s
+const double WATER_CELL_SIZE = 0.0005;     // m, at GRID_SCALE 1
+const double AIR_DENSITY = 1.225;          // kg/m^3
+const double AIR_VISCOSITY = 1.5e-5;       // m^2/s
+const double AIR_CELL_SIZE = 0.002;        // m, at GRID_SCALE 1
 
-const double MAX_CFL = 0.5;          // largest allowed Courant number
+const int MAX_LINE_SEARCH = 12;            // step sizes to try
+const double CONTINUITY_WEIGHT = 2.0;
+
+// The Courant number (CFL) is how many cells the flow crosses in one time
+// step. Above this limit the time steps are too large to be accurate.
+const double MAX_CFL = 0.5;
 
 // Function prototypes
-string methodName(int method);
-double boundarySpeed(const Settings& settings, double time);
-Settings makeSettings(bool airfoil, double learningRate);
-bool runSimulation(Gpu& gpu, const Settings& settings,
-    const string& geometry, int method, bool firstSummary);
-bool checkRun(const vector<Result>& history, const Settings& settings);
 void checkResultsFolder();
+void checkAllSettings();
+void checkSettings(const Settings &settings);
+double findCfl(const Settings &settings);
+string getGeometryName(int geometry);
+string getInputName(int input);
+string getMethodName(int method);
+int getMaxIterations(int method);
+void setWater(Settings &settings, int input);
+void setAirfoil(Settings &settings, int input);
+Settings makeSettings(int geometry, int input, double learningRate);
+RunInfo makeRunInfo(int geometry, int input, int method,
+                    double learningRate);
+int runCase(Gpu &gpu, int geometry, int input, double learningRate,
+            bool isFirst);
+int runAllCases(Gpu &gpu, double learningRate, bool isFirst);
 
-int main() {
+int main(){
     Gpu gpu;
-    Settings settings;
-    string geometries[2] = { "water_pipe", "airfoil" };
-    double rates[3] = { 0.01, 0.1, 1.0 };
-    double learningRate;
-    double cfl;
-    int rateCount = 1;
-    int totalRuns = 0;
     int passedRuns = 0;
-    bool firstSummary = true;
-    bool airfoil;
+    int totalRuns = GEOMETRY_COUNT * INPUT_COUNT * METHOD_COUNT;
 
     cout << "OpenMP max CPU threads: " << omp_get_max_threads() << endl;
-
-    gpu.start();
+    checkAllSettings();
     checkResultsFolder();
+    gpu.start();
 
-    if (COMPARE_LEARNING_RATES) {
-        rateCount = 3;
-    }
-
-    // Every learning rate, every geometry, every optimizer.
-    for (int r = 0; r < rateCount; r++) {
-        for (int g = 0; g < 2; g++) {
-            learningRate = LEARNING_RATE;
-            if (COMPARE_LEARNING_RATES) {
-                learningRate = rates[r];
-            }
-
-            airfoil = (g == 1);
-            settings = makeSettings(airfoil, learningRate);
-
-            // The Courant number: how many cells the flow moves in one
-            // time step. Above 0.5 the time steps are too big.
-            cfl = settings.inletSpeed * settings.dt / settings.dx;
-
-            cout << "\nGeometry: " << geometries[g] << endl;
-            cout << "Time steps: " << settings.timeSteps << endl;
-            cout << "Time step size: " << settings.dt << " s" << endl;
-            cout << "Maximum inlet CFL: " << cfl << endl;
-
-            if (cfl > MAX_CFL) {
-                stopWithError("Time step too large. "
-                    "Increase the number of steps.");
-            }
-
-            for (int method = 0; method < 3; method++) {
-                totalRuns++;
-                if (runSimulation(gpu, settings, geometries[g], method,
-                    firstSummary)) {
-                    passedRuns++;
-                }
-                firstSummary = false;
-            }
+    if(COMPARE_LEARNING_RATES){
+        totalRuns = totalRuns * RATE_COUNT;
+        for(int r = 0; r < RATE_COUNT; r++){
+            passedRuns += runAllCases(gpu, TEST_RATES[r], r == 0);
         }
+    }
+    else{
+        passedRuns = runAllCases(gpu, LEARNING_RATE, true);
     }
 
     cout << "\nFinished. Results are in the results folder." << endl;
     cout << "Optimizer checks passed: " << passedRuns << " of " << totalRuns
-        << " simulations" << endl;
+         << " simulations" << endl;
+
     return 0;
-}
+}// end main
 
-/*
-    stopWithError: prints an error message and ends the program.
-    Precondition:  message describes what went wrong
-    Postcondition: the program ends with exit code 1
-*/
-void stopWithError(const string& message) {
-    cerr << "ERROR: " << message << endl;
+//****************************************************************************
+// Purpose: Print an error message and end the program.
+//
+// Parameters: message - what went wrong
+//
+// Pre:  None
+//
+// Post: The program ends with exit code 1.
+//****************************************************************************
+void stopWithError(const string &message){
+    cout << "ERROR: " << message << endl;
     exit(1);
-}
+}// end stopWithError
 
-/*
-    checkResultsFolder: makes sure the results folder exists, by trying
-    to create a small file in it.
-    Precondition:  none
-    Postcondition: the program stops with a message if there is no
-                   results folder next to the program files
-*/
-void checkResultsFolder() {
+//****************************************************************************
+// Purpose: Check that the results folder exists by writing a small file.
+//
+// Parameters: None
+//
+// Pre:  None
+//
+// Post: Ends the program if the file can not be written.
+//****************************************************************************
+void checkResultsFolder(){
     ofstream testFile;
 
     testFile.open("results/test.txt");
-    if (!testFile) {
-        stopWithError("There is no results folder. Make a folder called "
-            "results in the project folder and run again.");
+    if(!testFile){
+        stopWithError("Cannot write results/test.txt. Make a folder called "
+                      "results in the project folder.");
     }
     testFile << "The program can write to this folder.\n";
     testFile.close();
-}
+}// end checkResultsFolder
 
-/*
-    methodName: the name of an optimization method, used in file names.
-    Precondition:  method is 0, 1 or 2
-    Postcondition: returns the name
-*/
-string methodName(int method) {
-    string name;
+//****************************************************************************
+// Purpose: Check the settings of every case before the first one starts, so
+//          a mistake does not show up after a long run.
+//
+// Parameters: None
+//
+// Pre:  None
+//
+// Post: Ends the program if a setting is not valid.
+//****************************************************************************
+void checkAllSettings(){
+    for(int geometry = 0; geometry < GEOMETRY_COUNT; geometry++){
+        for(int input = 0; input < INPUT_COUNT; input++){
+            checkSettings(makeSettings(geometry, input, LEARNING_RATE));
+        }
+    }
 
-    if (method == COORDINATE_DESCENT) {
-        name = "coordinate_descent";
+    for(int method = 0; method < METHOD_COUNT; method++){
+        if(getMaxIterations(method) < 1){
+            stopWithError("Every method needs at least 1 iteration");
+        }
     }
-    else if (method == GRADIENT_DESCENT) {
-        name = "gradient_descent";
+}// end checkAllSettings
+
+//****************************************************************************
+// Purpose: Check the settings of one simulation.
+//
+// Parameters: settings - the simulation
+//
+// Pre:  None
+//
+// Post: Ends the program if a setting is not valid.
+//****************************************************************************
+void checkSettings(const Settings &settings){
+    if(settings.timeSteps < 2 || settings.dt <= 0.0 || settings.dx <= 0.0
+       || settings.changeTime <= 0.0 || settings.learningRate <= 0.0){
+        stopWithError("Invalid settings for " + settings.geometryFile);
     }
-    else {
-        name = "nonlinear_conjugate_gradient";
+    if(findCfl(settings) > MAX_CFL){
+        stopWithError("Time step too large for " + settings.geometryFile
+                      + ". Increase the number of intervals.");
+    }
+}// end checkSettings
+
+//****************************************************************************
+// Purpose: Calculate the largest Courant number of the inlet.
+//
+// Parameters: settings - the simulation
+//
+// Pre:  settings.dx > 0
+//
+// Post: Returns the Courant number.
+//****************************************************************************
+double findCfl(const Settings &settings){
+    double fastest = settings.endSpeed;
+
+    if(settings.startSpeed > fastest){
+        fastest = settings.startSpeed;
+    }
+
+    return fastest * settings.dt / settings.dx;
+}// end findCfl
+
+//****************************************************************************
+// Purpose: Get the name of a geometry for the file names.
+//
+// Parameters: geometry - WATER_PIPE or AIRFOIL
+//
+// Pre:  None
+//
+// Post: Returns the name.
+//****************************************************************************
+string getGeometryName(int geometry){
+    string name = "water_pipe";
+
+    if(geometry == AIRFOIL){
+        name = "airfoil";
     }
 
     return name;
-}
+}// end getGeometryName
 
-/*
-    boundarySpeed: the inlet speed at a simulated time.
-    Water: stays at initialSpeed until WATER_JUMP_TIME, then rises in a
-           straight line to inletSpeed (over WATER_RAMP_TIME, or
-           STEP_TEST_RAMP_TIME in the step test).
-    Air:   speeds up at 5 m/s^2 until it reaches inletSpeed.
-    Precondition:  time is in seconds
-    Postcondition: returns the speed in m/s
-*/
-double boundarySpeed(const Settings& settings, double time) {
-    double rampDuration;             // water speed-up time, s
-    double acceleration = 5.0;       // air acceleration, m/s^2
-    double fraction;
-    double speed;
+//****************************************************************************
+// Purpose: Get the name of an input for the file names.
+//
+// Parameters: input - STEP_INPUT or RAMP_INPUT
+//
+// Pre:  None
+//
+// Post: Returns the name.
+//****************************************************************************
+string getInputName(int input){
+    string name = "step";
 
-    if (WATER_STEP_TEST) {
-        rampDuration = STEP_TEST_RAMP_TIME;
-    }
-    else {
-        rampDuration = WATER_RAMP_TIME;
+    if(input == RAMP_INPUT){
+        name = "ramp";
     }
 
-    if (settings.externalFlow) {
-        speed = settings.initialSpeed + acceleration * time;
-        if (speed > settings.inletSpeed) {
-            speed = settings.inletSpeed;
-        }
-    }
-    else if (time < WATER_JUMP_TIME) {
-        speed = settings.initialSpeed;
-    }
-    else if (time >= WATER_JUMP_TIME + rampDuration) {
-        speed = settings.inletSpeed;
-    }
-    else {
-        fraction = (time - WATER_JUMP_TIME) / rampDuration;
-        speed = settings.initialSpeed
-            + fraction * (settings.inletSpeed - settings.initialSpeed);
+    return name;
+}// end getInputName
+
+//****************************************************************************
+// Purpose: Get the name of an optimization method for the file names.
+//
+// Parameters: method - the optimization method
+//
+// Pre:  None
+//
+// Post: Returns the name.
+//****************************************************************************
+string getMethodName(int method){
+    string name = "";
+
+    switch(method)
+    {
+        case COORDINATE_DESCENT:
+            name = "coordinate_descent";
+            break;
+        case GRADIENT_DESCENT:
+            name = "gradient_descent";
+            break;
+        default:
+            name = "nonlinear_conjugate_gradient";
+            break;
     }
 
-    return speed;
-}
+    return name;
+}// end getMethodName
 
-/*
-    makeSettings: fills in the Settings for the water pipe or the airfoil.
-    Precondition:  airfoil is true for the airfoil, false for the pipe
-    Postcondition: returns the settings; stops the program if they are
-                   not valid
-*/
-Settings makeSettings(bool airfoil, double learningRate) {
+//****************************************************************************
+// Purpose: Get the iteration limit of an optimization method.
+//
+// Parameters: method - the optimization method
+//
+// Pre:  None
+//
+// Post: Returns the most iterations allowed in one time step.
+//****************************************************************************
+int getMaxIterations(int method){
+    int iterations = 0;
+
+    switch(method)
+    {
+        case COORDINATE_DESCENT:
+            iterations = COORDINATE_ITERATIONS;
+            break;
+        case GRADIENT_DESCENT:
+            iterations = GRADIENT_ITERATIONS;
+            break;
+        default:
+            iterations = CONJUGATE_ITERATIONS;
+            break;
+    }
+
+    return iterations;
+}// end getMaxIterations
+
+//****************************************************************************
+// Purpose: Fill in the settings that are special for the water pipe.
+//
+// Parameters: settings - the settings to change
+//             input    - STEP_INPUT or RAMP_INPUT
+//
+// Pre:  None
+//
+// Post: The water settings are filled in. A finer grid gets more time steps,
+//       so the Courant number stays the same.
+//****************************************************************************
+void setWater(Settings &settings, int input){
+    settings.isAirfoil = false;
+    settings.density = WATER_DENSITY;
+    settings.viscosity = WATER_VISCOSITY;
+    settings.dx = WATER_CELL_SIZE / GRID_SCALE;
+    settings.dt = WATER_DURATION / (WATER_INTERVALS * GRID_SCALE);
+    settings.timeSteps = WATER_INTERVALS * GRID_SCALE + 1;
+    settings.startSpeed = WATER_START_SPEED;
+    settings.endSpeed = WATER_END_SPEED;
+    settings.changeStart = WATER_CHANGE_START;
+
+    if(input == STEP_INPUT){
+        settings.changeTime = WATER_STEP_TIME;
+    }
+    else{
+        settings.changeTime = WATER_RAMP_TIME;
+    }
+}// end setWater
+
+//****************************************************************************
+// Purpose: Fill in the settings that are special for the airfoil.
+//
+// Parameters: settings - the settings to change
+//             input    - STEP_INPUT or RAMP_INPUT
+//
+// Pre:  None
+//
+// Post: The airfoil settings are filled in. A finer grid gets more time
+//       steps, so the Courant number stays the same.
+//****************************************************************************
+void setAirfoil(Settings &settings, int input){
+    settings.isAirfoil = true;
+    settings.density = AIR_DENSITY;
+    settings.viscosity = AIR_VISCOSITY;
+    settings.dx = AIR_CELL_SIZE / GRID_SCALE;
+    settings.dt = AIRFOIL_DURATION / (AIRFOIL_INTERVALS * GRID_SCALE);
+    settings.timeSteps = AIRFOIL_INTERVALS * GRID_SCALE + 1;
+    settings.startSpeed = AIRFOIL_START_SPEED;
+    settings.endSpeed = AIRFOIL_END_SPEED;
+    settings.changeStart = AIRFOIL_CHANGE_START;
+
+    if(input == STEP_INPUT){
+        settings.changeTime = AIRFOIL_STEP_TIME;
+    }
+    else{
+        settings.changeTime = AIRFOIL_RAMP_TIME;
+    }
+}// end setAirfoil
+
+//****************************************************************************
+// Purpose: Fill in the settings of one simulation.
+//
+// Parameters: geometry     - WATER_PIPE or AIRFOIL
+//             input        - STEP_INPUT or RAMP_INPUT
+//             learningRate - the first step size of the optimizer
+//
+// Pre:  GRID_SCALE, WATER_INTERVALS and AIRFOIL_INTERVALS are above 0.
+//
+// Post: Returns the settings. runCase sets maxIterations for each method.
+//****************************************************************************
+Settings makeSettings(int geometry, int input, double learningRate){
     Settings settings;
 
-    settings.maxIterations = MAX_ITERATIONS;
-    settings.maxLineSearch = 12;         // a step can be halved 12 times
-    settings.continuityWeight = 2.0;     // weight on continuity residual
-    settings.tolerance = TOLERANCE;
+    settings.maxIterations = 0;
+    settings.maxLineSearch = MAX_LINE_SEARCH;
     settings.learningRate = learningRate;
-    settings.externalFlow = airfoil;
+    settings.tolerance = TOLERANCE;
+    settings.continuityWeight = CONTINUITY_WEIGHT;
 
-    if (airfoil) {
-        // Air at room temperature.
-        settings.density = 1.225;
-        settings.viscosity = 1.5e-5;
-        settings.initialSpeed = AIRFOIL_START_SPEED;
-        settings.inletSpeed = 100.0;
-        settings.dx = 0.002 / GRID_SCALE;
-        settings.timeSteps = AIRFOIL_STEPS;
-        settings.dt = AIRFOIL_DURATION / (AIRFOIL_STEPS - 1);
+    // For example geometry_airfoil.txt or geometry_airfoil_x2.txt
+    settings.geometryFile = "geometry_" + getGeometryName(geometry);
+    if(GRID_SCALE > 1){
+        settings.geometryFile += "_x" + to_string(GRID_SCALE);
     }
-    else {
-        // Water.
-        settings.density = 998.0;
-        settings.viscosity = 1.0e-6;
-        settings.initialSpeed = 0.05;
-        settings.inletSpeed = 0.25;
-        settings.dx = 0.0005 / GRID_SCALE;
-        if (WATER_STEP_TEST) {
-            settings.timeSteps = STEP_TEST_STEPS;
-            settings.dt = STEP_TEST_DURATION / (STEP_TEST_STEPS - 1);
-            settings.tolerance = STEP_TEST_TOLERANCE;
-        }
-        else {
-            settings.timeSteps = WATER_STEPS;
-            settings.dt = WATER_DURATION / (WATER_STEPS - 1);
-        }
-    }
+    settings.geometryFile += ".txt";
 
-    if (settings.timeSteps < 2 || MAX_ITERATIONS < 1 || GRID_SCALE < 1
-        || settings.dt <= 0 || settings.dx <= 0) {
-        stopWithError("Invalid simulation settings");
+    if(geometry == AIRFOIL){
+        setAirfoil(settings, input);
+    }
+    else{
+        setWater(settings, input);
     }
 
     return settings;
-}
+}// end makeSettings
 
-/*
-    runSimulation: runs one geometry with one optimizer and saves it.
-    Precondition:  gpu.start() was called; the results folder exists
-    Postcondition: the convergence, speed, history and flow CSV files
-                   are written and one row is added to summary.csv;
-                   returns true if the optimizer passed every check
-*/
-bool runSimulation(Gpu& gpu, const Settings& settings,
-    const string& geometry, int method, bool firstSummary) {
-    string geometryFile;
-    string name;
-    Flow flow;
-    vector<Result> history;
-    vector<double> residuals;
-    Result result;
-    ofstream convergenceFile;
-    ofstream speedFile;
-    double startTime;
-    double seconds;
-    double time;
-    double speed;
-    int iterationCount;
+//****************************************************************************
+// Purpose: Make the names used in the output files.
+//
+// Parameters: geometry     - WATER_PIPE or AIRFOIL
+//             input        - STEP_INPUT or RAMP_INPUT
+//             method       - the optimization method
+//             learningRate - the first step size of the optimizer
+//
+// Pre:  None
+//
+// Post: Returns the names.
+//****************************************************************************
+RunInfo makeRunInfo(int geometry, int input, int method,
+                    double learningRate){
+    RunInfo run;
 
-    // Pick the geometry file, for example geometry_airfoil_x2.txt
-    geometryFile = "geometry_" + geometry;
-    if (GRID_SCALE > 1) {
-        geometryFile += "_x" + to_string(GRID_SCALE);
-    }
-    geometryFile += ".txt";
+    run.geometry = getGeometryName(geometry);
+    run.input = getInputName(input);
+    run.method = getMethodName(method);
+    run.fileName = run.geometry + "_" + run.input + "_" + run.method + "_lr_"
+                   + to_string(learningRate);
 
-    // Make the starting flow on the CPU, then copy it to the GPU.
-    flow = loadGeometry(geometryFile);
-    initializeFlow(flow, settings);
-    gpu.loadFlow(flow, settings);
+    return run;
+}// end makeRunInfo
 
-    // Name used in every output file of this run.
-    name = geometry + "_" + methodName(method) + "_lr_"
-        + to_string(settings.learningRate);
-    cout << "\n" << name << " (" << flow.nx << "x" << flow.ny << ")"
-        << endl;
+//****************************************************************************
+// Purpose: Run one geometry and one input with every optimization method.
+//
+// Parameters: gpu          - the graphics card
+//             geometry     - WATER_PIPE or AIRFOIL
+//             input        - STEP_INPUT or RAMP_INPUT
+//             learningRate - the first step size of the optimizer
+//             isFirst      - true for the first case of the program
+//
+// Pre:  gpu.start() was called.
+//
+// Post: The results are saved. Returns how many simulations passed.
+//****************************************************************************
+int runCase(Gpu &gpu, int geometry, int input, double learningRate,
+            bool isFirst){
+    Settings settings = makeSettings(geometry, input, learningRate);
+    RunInfo run;
+    int passedRuns = 0;
 
-    // These two files are written during the run, so progress is
-    // saved even if a long run is stopped early.
-    convergenceFile.open("results/convergence_" + name + ".csv");
-    speedFile.open("results/speed_" + name + ".csv");
-    if (!convergenceFile || !speedFile) {
-        stopWithError("Cannot create CSV files");
-    }
-    convergenceFile << "step,iteration,rms\n";
-    speedFile << "step,time_s,speed_m_s,iterations,rms,seconds\n";
+    cout << "\nCase: " << getGeometryName(geometry) << ", "
+         << getInputName(input) << endl;
+    cout << "Inlet speed: " << settings.startSpeed << " to "
+         << settings.endSpeed << " m/s in " << settings.changeTime << " s\n";
+    cout << "Time steps: " << settings.timeSteps << " of " << settings.dt
+         << " s" << endl;
+    cout << "Largest inlet CFL: " << findCfl(settings) << endl;
 
-    startTime = omp_get_wtime();         // wall clock time in seconds
+    for(int method = 0; method < METHOD_COUNT; method++){
+        settings.maxIterations = getMaxIterations(method);
+        run = makeRunInfo(geometry, input, method, learningRate);
 
-    for (int step = 1; step <= settings.timeSteps; step++) {
-        time = (step - 1) * settings.dt;
-        speed = boundarySpeed(settings, time);
-
-        // Save the old flow, set the new inlet speed, then solve.
-        gpu.beginTimeStep();
-        gpu.setBoundarySpeed(speed);
-        result = optimize(gpu, settings, method, residuals);
-        gpu.finishTimeStep();
-
-        history.push_back(result);
-        seconds = omp_get_wtime() - startTime;
-
-        speedFile << step << "," << time << "," << speed << ","
-            << result.iterations << "," << result.finalRMS << ","
-            << seconds << "\n";
-        speedFile.flush();
-
-        iterationCount = residuals.size();
-        for (int k = 0; k < iterationCount; k++) {
-            convergenceFile << step << "," << k << "," << residuals[k]
-                << "\n";
-        }
-        convergenceFile.flush();
-
-        // Show progress on the first step, every 100 steps, and the last.
-        if (step == 1 || step % 100 == 0 || step == settings.timeSteps) {
-            cout << "  step " << step << "/" << settings.timeSteps
-                << ", time " << time << " s, speed " << speed
-                << " m/s, iterations " << result.iterations
-                << ", RMS " << result.finalRMS << endl;
+        if(runSimulation(gpu, settings, run, method,
+                         isFirst && method == 0)){
+            passedRuns++;
         }
     }
 
-    convergenceFile.close();
-    speedFile.close();
+    return passedRuns;
+}// end runCase
 
-    // Copy the finished flow back to the CPU and save everything.
-    gpu.downloadFlow(flow);
-    seconds = omp_get_wtime() - startTime;
+//****************************************************************************
+// Purpose: Run every geometry with every input.
+//
+// Parameters: gpu          - the graphics card
+//             learningRate - the first step size of the optimizer
+//             isFirst      - true the first time this function is called
+//
+// Pre:  gpu.start() was called.
+//
+// Post: The results are saved. Returns how many simulations passed.
+//****************************************************************************
+int runAllCases(Gpu &gpu, double learningRate, bool isFirst){
+    int passedRuns = 0;
+    bool isFirstCase = isFirst;
 
-    saveFlow("results/flow_" + name + ".csv", flow, settings);
-    saveHistory("results/history_" + name + ".csv", history, settings.dt);
-    addSummary("results/summary.csv", firstSummary, geometry,
-        methodName(method), settings.learningRate, history, flow,
-        settings, seconds);
-
-    cout << "  Saved files (" << seconds << " seconds)" << endl;
-
-    return checkRun(history, settings);
-}
-
-/*
-    checkRun: checks that the optimizer did its job in one simulation.
-      Check 1: it ran at least one iteration (or nothing was tested)
-      Check 2: no time step ended with a bigger RMS than it started with
-      Check 3: the last time step reached the tolerance
-    Precondition:  history has one Result for every time step
-    Postcondition: prints PASS or FAIL for each check; returns true if
-                   all three passed
-*/
-bool checkRun(const vector<Result>& history, const Settings& settings) {
-    int steps = history.size();
-    int totalIterations = 0;
-    int worseSteps = 0;
-    double lastRMS;
-    bool passed = true;
-
-    for (int k = 0; k < steps; k++) {
-        totalIterations += history[k].iterations;
-        if (history[k].finalRMS > history[k].initialRMS) {
-            worseSteps++;
+    for(int geometry = 0; geometry < GEOMETRY_COUNT; geometry++){
+        for(int input = 0; input < INPUT_COUNT; input++){
+            passedRuns += runCase(gpu, geometry, input, learningRate,
+                                  isFirstCase);
+            isFirstCase = false;
         }
     }
-    lastRMS = history[steps - 1].finalRMS;
 
-    // Check 1: the optimizer actually ran.
-    if (totalIterations > 0) {
-        cout << "  PASS  optimizer ran " << totalIterations
-            << " iterations" << endl;
-    }
-    else {
-        cout << "  FAIL  optimizer never ran (RMS was already below "
-            << "the tolerance)" << endl;
-        passed = false;
-    }
-
-    // Check 2: the optimizer never made a time step worse.
-    if (worseSteps == 0) {
-        cout << "  PASS  no time step got worse" << endl;
-    }
-    else {
-        cout << "  FAIL  " << worseSteps << " time steps ended with a "
-            << "bigger RMS than they started with" << endl;
-        passed = false;
-    }
-
-    // Check 3: the last time step reached the tolerance.
-    if (lastRMS <= settings.tolerance) {
-        cout << "  PASS  last step RMS " << lastRMS << " <= tolerance "
-            << settings.tolerance << endl;
-    }
-    else {
-        cout << "  FAIL  last step RMS " << lastRMS << " > tolerance "
-            << settings.tolerance << endl;
-        passed = false;
-    }
-
-    return passed;
-}
+    return passedRuns;
+}// end runAllCases

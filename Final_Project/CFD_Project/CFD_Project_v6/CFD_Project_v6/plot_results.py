@@ -8,6 +8,7 @@ Purpose:  Makes simple plots from the CSV files in the results folder:
               - RMS versus iteration for the first time step
               - speed and pressure of the final flow
               - inlet speed versus time
+              - inlet and outlet flow versus time (the step or ramp response)
           Run it from the project folder:
               pip install numpy pandas matplotlib
               python plot_results.py
@@ -98,6 +99,27 @@ for filename in glob.glob(os.path.join(results_folder, "speed_*.csv")):
     plt.grid(True)
     plt.tight_layout()
     plt.savefig(os.path.join(plot_folder, name + ".png"))
+    plt.close()
+
+# 4. Inlet and outlet flow versus time (the response to the step or ramp).
+for filename in glob.glob(os.path.join(results_folder, "speed_*.csv")):
+    data = pd.read_csv(filename)
+
+    # Files from older versions do not have the flow columns.
+    if len(data) == 0 or "outlet_flow" not in data.columns:
+        continue
+
+    name = short_name(filename).replace("speed_", "")
+    plt.figure()
+    plt.plot(data["time_s"], data["inlet_flow"], label="inlet")
+    plt.plot(data["time_s"], data["outlet_flow"], label="outlet")
+    plt.xlabel("Simulation time (seconds)")
+    plt.ylabel("Flow rate (m^2/s)")
+    plt.title(name)
+    plt.legend()
+    plt.grid(True)
+    plt.tight_layout()
+    plt.savefig(os.path.join(plot_folder, "response_" + name + ".png"))
     plt.close()
 
 print("Saved plots in " + plot_folder)

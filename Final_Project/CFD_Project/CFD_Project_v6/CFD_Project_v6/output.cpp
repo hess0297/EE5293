@@ -1,89 +1,192 @@
-/*
-    File:     output.cpp
-    Author:   Tim Hess
-    Class:    EE 5239 - Final Project
-    Date:     12/21/2026
-
-    Purpose:  Saves the flow, the time step history and the summary
-              as CSV files in the results folder.
-*/
-
+//****************************************************************************
+// Programmer: Tim Hess
+// Date:       12/21/2026
+// Class:      EE 5239
+// Program:    Final Project - output.cpp
+//
+// Purpose: Measures the flow rates and saves the results as CSV files.
+//****************************************************************************
 #include <fstream>
 #include <iomanip>
 #include <cmath>
 #include "output.h"
 using namespace std;
 
-void saveFlow(const string& filename, const Flow& flow,
-              const Settings& settings){
+const int CSV_DIGITS = 12;          // digits saved for each number
+const double SMALLEST_FLOW = 1e-12; // avoids dividing by zero
+
+//****************************************************************************
+// Purpose: Add up the flow that enters through the left edge.
+//
+// Parameters: flow - the grid
+//             dx   - size of a cell, m
+//
+// Pre:  None
+//
+// Post: Returns the flow rate, m^2/s.
+//****************************************************************************
+double findInletFlow(const Flow &flow, double dx){
+    double total = 0.0;
+
+    for(int j = 0; j < flow.getNy(); j++){
+        if(flow.isType(0, j, INLET)){
+            total += flow.getU(flow.getIndex(0, j)) * dx;
+        }
+    }
+
+    return total;
+}// end findInletFlow
+
+//****************************************************************************
+// Purpose: Add up the flow that leaves through the outlets. The fluid cell
+//          next to an outlet shows which way the flow leaves.
+//
+// Parameters: flow  - the grid
+//             dx    - size of a cell, m
+//             right - set to the flow through the right side
+//             top   - set to the flow through the top
+//             other - set to the flow through the left side and the bottom
+//
+// Pre:  None
+//
+// Post: The three flow rates are set, m^2/s.
+//****************************************************************************
+void findOutletFlows(const Flow &flow, double dx, double &right, double &top,
+                     double &other){
+    int k = 0;
+
+    right = 0.0;
+    top = 0.0;
+    other = 0.0;
+
+    for(int i = 0; i < flow.getNx(); i++){
+        for(int j = 0; j < flow.getNy(); j++){
+            k = flow.getIndex(i, j);
+
+            if(flow.getCell(k) == OUTLET){
+                if(flow.isType(i - 1, j, FLUID)){
+                    right += flow.getU(k) * dx;
+                }
+                else if(flow.isType(i, j - 1, FLUID)){
+                    top += flow.getV(k) * dx;
+                }
+                else if(flow.isType(i + 1, j, FLUID)){
+                    other -= flow.getU(k) * dx;
+                }
+                else if(flow.isType(i, j + 1, FLUID)){
+                    other -= flow.getV(k) * dx;
+                }
+            }
+        }
+    }
+}// end findOutletFlows
+
+//****************************************************************************
+// Purpose: Save the velocity and pressure of every cell.
+//
+// Parameters: filename - the file to write
+//             flow     - the grid
+//             dx       - size of a cell, m
+//
+// Pre:  None
+//
+// Post: The file has one row for each cell. Ends the program if the file can
+//       not be opened.
+//****************************************************************************
+void saveFlow(const string &filename, const Flow &flow, double dx){
     ofstream outfile;
-    int k;
+    int k = 0;
 
     outfile.open(filename);
     if(!outfile){
         stopWithError("Cannot save " + filename);
     }
 
-    outfile << setprecision(12);
+    outfile << setprecision(CSV_DIGITS);
     outfile << "x,y,u,v,pressure,cell\n";
 
-    for(int j = 0; j < flow.ny; j++){
-        for(int i = 0; i < flow.nx; i++){
-            k = flow.index(i, j);
-            outfile << i * settings.dx << ',' << j * settings.dx << ','
-                    << flow.u[k] << ',' << flow.v[k] << ','
-                    << flow.p[k] << ',' << flow.cell[k] << '\n';
+    for(int j = 0; j < flow.getNy(); j++){
+        for(int i = 0; i < flow.getNx(); i++){
+            k = flow.getIndex(i, j);
+            outfile << i * dx << ',' << j * dx << ','
+                    << flow.getU(k) << ',' << flow.getV(k) << ','
+                    << flow.getP(k) << ',' << flow.getCell(k) << '\n';
         }
     }
 
     outfile.close();
-}
+}// end saveFlow
 
-void saveHistory(const string& filename, const vector<Result>& history,
+//****************************************************************************
+// Purpose: Save what the optimizer did in every time step.
+//
+// Parameters: filename - the file to write
+//             history  - one Result for each time step
+//             steps    - number of time steps
+//             dt       - size of a time step, s
+//
+// Pre:  None
+//
+// Post: The file has one row for each time step. Ends the program if the
+//       file can not be opened.
+//****************************************************************************
+void saveHistory(const string &filename, const Result history[], int steps,
                  double dt){
     ofstream outfile;
-    int steps = history.size();
 
     outfile.open(filename);
     if(!outfile){
         stopWithError("Cannot save " + filename);
     }
 
-    outfile << setprecision(12);
+    outfile << setprecision(CSV_DIGITS);
     outfile << "step,sim_time_s,iterations,initial_rms,final_rms,"
             << "final_objective\n";
 
     for(int k = 0; k < steps; k++){
         outfile << k + 1 << ',' << (k + 1) * dt << ','
                 << history[k].iterations << ','
-                << history[k].initialRMS << ','
-                << history[k].finalRMS << ','
-                << history[k].objective << '\n';
+                << history[k].initialRms << ','
+                << history[k].finalRms << ','
+                << history[k].loss << '\n';
     }
 
     outfile.close();
-}
+}// end saveHistory
 
-void addSummary(const string& filename, bool first, const string& geometry,
-                const string& method, double rate,
-                const vector<Result>& history, const Flow& flow,
-                const Settings& settings, double seconds){
+//****************************************************************************
+// Purpose: Add one simulation to the summary file.
+//
+// Parameters: filename - the file to write
+//             isFirst  - true for the first simulation of the program
+//             run      - the names of the simulation
+//             settings - the simulation
+//             flow     - the final flow
+//             lastRms  - the RMS at the end of the last time step
+//             seconds  - how long the simulation took to run
+//
+// Pre:  None
+//
+// Post: The first simulation starts a new file. The others add a row to it.
+//       Ends the program if the file can not be opened.
+//****************************************************************************
+void addSummary(const string &filename, bool isFirst, const RunInfo &run,
+                const Settings &settings, const Flow &flow, double lastRms,
+                double seconds){
     ofstream outfile;
-    double inletFlux = 0;
-    double outletFlux = 0;
-    double rightFlux = 0;            // out through outlets on the right
-    double topFlux = 0;              // out through outlets on the top
-    double otherFlux = 0;            // out through any other outlet
-    double flux;
-    int k;
-    double bottom;
-    double relativeError;
-    double lastRMS = 0;
-    int left;
+    double inlet = findInletFlow(flow, settings.dx);
+    double outlet = 0.0;
+    double right = 0.0;
+    double top = 0.0;
+    double other = 0.0;
+    double error = 0.0;
 
-    // The first simulation starts a new file. The others add to the end.
-    if(first){
-        outfile.open(filename, ios::trunc);
+    findOutletFlows(flow, settings.dx, right, top, other);
+    outlet = right + top + other;
+    error = fabs(outlet - inlet) / fmax(fabs(inlet), SMALLEST_FLOW);
+
+    if(isFirst){
+        outfile.open(filename);
     }
     else{
         outfile.open(filename, ios::app);
@@ -92,72 +195,19 @@ void addSummary(const string& filename, bool first, const string& geometry,
         stopWithError("Cannot save " + filename);
     }
 
-    outfile << setprecision(12);
-    if(first){
-        outfile << "geometry,method,learning_rate,steps,seconds,final_rms,"
-                << "inlet_flux,outlet_flux,outlet_flux_right,"
+    outfile << setprecision(CSV_DIGITS);
+    if(isFirst){
+        outfile << "geometry,input,method,learning_rate,steps,seconds,"
+                << "final_rms,inlet_flux,outlet_flux,outlet_flux_right,"
                 << "outlet_flux_top,outlet_flux_other,"
                 << "relative_flux_error\n";
     }
 
-    // Flow in through the inlets on the left edge.
-    for(int j = 0; j < flow.ny; j++){
-        left = flow.index(0, j);
-        if(flow.cell[left] == INLET){
-            inletFlux += flow.u[left] * settings.dx;
-        }
-    }
-
-    // Flow out through every outlet cell, on any edge. The outward
-    // direction is from the fluid cell next to the outlet into the
-    // outlet. A right-edge outlet counts u, a top outlet counts v.
-    for(int i = 0; i < flow.nx; i++){
-        for(int j = 0; j < flow.ny; j++){
-            k = flow.index(i, j);
-            if(flow.cell[k] != OUTLET){
-                continue;
-            }
-
-            if(i > 0 && flow.cell[flow.index(i - 1, j)] == FLUID){
-                flux = flow.u[k] * settings.dx;          // flows +x
-                rightFlux += flux;
-            }
-            else if(j > 0 && flow.cell[flow.index(i, j - 1)] == FLUID){
-                flux = flow.v[k] * settings.dx;          // flows +y (up)
-                topFlux += flux;
-            }
-            else if(i < flow.nx - 1
-                    && flow.cell[flow.index(i + 1, j)] == FLUID){
-                flux = -flow.u[k] * settings.dx;         // flows -x
-                otherFlux += flux;
-            }
-            else if(j < flow.ny - 1
-                    && flow.cell[flow.index(i, j + 1)] == FLUID){
-                flux = -flow.v[k] * settings.dx;         // flows -y (down)
-                otherFlux += flux;
-            }
-            else{
-                flux = 0;                                // corner cell
-            }
-            outletFlux += flux;
-        }
-    }
-    // Avoid dividing by zero when there is no inlet flow.
-    bottom = fabs(inletFlux);
-    if(bottom < 1e-12){
-        bottom = 1e-12;
-    }
-    relativeError = fabs(outletFlux - inletFlux) / bottom;
-
-    if(!history.empty()){
-        lastRMS = history.back().finalRMS;
-    }
-
-    outfile << geometry << ',' << method << ',' << rate << ','
-            << history.size() << ',' << seconds << ',' << lastRMS << ','
-            << inletFlux << ',' << outletFlux << ','
-            << rightFlux << ',' << topFlux << ',' << otherFlux << ','
-            << relativeError << '\n';
+    outfile << run.geometry << ',' << run.input << ',' << run.method << ','
+            << settings.learningRate << ',' << settings.timeSteps << ','
+            << seconds << ',' << lastRms << ',' << inlet << ','
+            << outlet << ',' << right << ',' << top << ',' << other << ','
+            << error << '\n';
 
     outfile.close();
-}
+}// end addSummary
