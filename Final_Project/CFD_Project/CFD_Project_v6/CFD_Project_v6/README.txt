@@ -91,6 +91,8 @@ File names are geometry_input_method_lr_rate, for example
 flow_water_pipe_ramp_gradient_descent_lr_0.100000.csv
 Files from older versions have no step or ramp in the name. Move them out of
 the results folder, or they will show up in the new plots.
+To run overnight on Windows: python run_overnight.py
+It keeps the computer awake and moves old results to a backup folder.
 To compare the optimizers: python compare_optimizers.py
 It makes comparison.csv, and the compare_iterations_*.png and
 compare_time_*.png plots. The optimizer time leaves out the starting guess and
