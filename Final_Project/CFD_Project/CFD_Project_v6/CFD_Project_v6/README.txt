@@ -58,12 +58,12 @@ aircraft, but it lets the air react during a short simulation.
 
 SETTINGS (constants at the top of main.cpp)
     GRID_SCALE = 1;                1, 2 or 4 (uses geometry_*_x2/_x4.txt)
-    COORDINATE_ITERATIONS = 100;   the most iterations in each time step
-    GRADIENT_ITERATIONS = 100;     for each optimization method
-    CONJUGATE_ITERATIONS = 100;
+    COORDINATE_ITERATIONS = 500;   the most iterations in each time step
+    GRADIENT_ITERATIONS = 500;     for each optimization method
+    CONJUGATE_ITERATIONS = 500;
     LEARNING_RATE = 0.1;
     TOLERANCE = 1e-5;
-    COMPARE_LEARNING_RATES = true; uses 0.1, 0.01 and 1.0
+    COMPARE_LEARNING_RATES = true; uses 0.1, 1.0 and 0.01
     WATER_... and AIRFOIL_...      speeds, times and number of time steps
 This runs 2 geometries x 2 inputs x 3 optimizers x 3 learning rates = 36
 simulations. If COMPARE_LEARNING_RATES is false: 12 simulations.

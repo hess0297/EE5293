@@ -23,11 +23,11 @@ using namespace std;
 const int GRID_SCALE = 1;           // 1, 2 or 4 (4 is the finest grid)
 
 // The most optimizer iterations in each time step. Keep them the same, so the
-// comparison of the methods is fair. An optimizer stops sooner if it reaches
-// the tolerance or stops improving.
-const int COORDINATE_ITERATIONS = 100;
-const int GRADIENT_ITERATIONS = 100;
-const int CONJUGATE_ITERATIONS = 100;
+// comparison of the methods is fair. They are high, so each method stops
+// because it reached the tolerance or stopped improving.
+const int COORDINATE_ITERATIONS = 500;
+const int GRADIENT_ITERATIONS = 500;
+const int CONJUGATE_ITERATIONS = 500;
 
 const double LEARNING_RATE = 0.1;
 const double TOLERANCE = 1e-5;      // a larger one skips most of the ramp
@@ -35,7 +35,7 @@ const double TOLERANCE = 1e-5;      // a larger one skips most of the ramp
 // true = run every case with all of the TEST_RATES
 const bool COMPARE_LEARNING_RATES = true;
 const int RATE_COUNT = 3;
-const double TEST_RATES[RATE_COUNT] = {0.1, 0.01, 1.0};
+const double TEST_RATES[RATE_COUNT] = {0.1, 1.0, 0.01};
 
 // Water pipe. The ramp is an acceleration of 0.25 m/s^2.
 const double WATER_START_SPEED = 0.05;     // m/s
