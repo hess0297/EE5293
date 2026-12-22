@@ -58,22 +58,22 @@ aircraft, but it lets the air react during a short simulation.
 
 SETTINGS (constants at the top of main.cpp)
     GRID_SCALE = 1;                1, 2 or 4 (uses geometry_*_x2/_x4.txt)
-    COORDINATE_ITERATIONS = 500;   the most iterations in each time step
-    GRADIENT_ITERATIONS = 500;     for each optimization method
-    CONJUGATE_ITERATIONS = 500;
+    COORDINATE_ITERATIONS = 5000;  the most iterations in each time step
+    GRADIENT_ITERATIONS = 5000;    for each optimization method
+    CONJUGATE_ITERATIONS = 5000;
     LEARNING_RATE = 0.1;
     TOLERANCE = 1e-5;
-    COMPARE_LEARNING_RATES = true; uses 0.1, 1.0 and 0.01
+    COMPARE_LEARNING_RATES = false; true uses 0.1, 1.0 and 0.01
     WATER_... and AIRFOIL_...      speeds, times and number of time steps
-This runs 2 geometries x 2 inputs x 3 optimizers x 3 learning rates = 36
-simulations. If COMPARE_LEARNING_RATES is false: 12 simulations.
+This runs 2 geometries x 2 inputs x 3 optimizers = 12 simulations.
+If COMPARE_LEARNING_RATES is true: 36 simulations.
 A finer grid gets more time steps automatically. If the Courant number (CFL)
 is above 0.5, the program stops before the first simulation. Increase
 WATER_INTERVALS or AIRFOIL_INTERVALS.
 The three iteration limits are the same, so the comparison is fair. An
 optimizer stops sooner for one of these reasons:
     tolerance   the RMS reached TOLERANCE
-    stalled     the loss dropped by less than 1% in 5 iterations in a row
+    stalled     the loss dropped by less than 0.1% in 5 iterations in a row
                 (MIN_IMPROVEMENT and PATIENCE in optimizer.cpp)
     no_step     no step size lowered the loss
     limit       it ran out of iterations

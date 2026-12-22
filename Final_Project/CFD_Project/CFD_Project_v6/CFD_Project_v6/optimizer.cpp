@@ -17,7 +17,7 @@ using namespace std;
 
 const double TINY = 1e-25;           // a gradient this small counts as zero
 const int RESTART_EVERY = 20;        // iterations between restarts of CG
-const double MIN_IMPROVEMENT = 0.01; // a smaller drop counts as stalled
+const double MIN_IMPROVEMENT = 0.001; // a smaller drop counts as stalled
 const int PATIENCE = 5;              // stalled iterations allowed in a row
 
 // The Armijo rule: a step is accepted only if the loss goes down by at least
